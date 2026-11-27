@@ -46,26 +46,21 @@ It installs as one plugin: 9 skills, 2 reviewer agents and the hooks.
 
 ```mermaid
 flowchart TD
-    subgraph plan [Plan]
-        direction LR
-        A([Request]) --> Q[Ask or check<br>clarify-first]
-        Q -- unclear --> Q
-        Q --> S[Spec, if the work is large<br>spec-writing]
-        S -- review --> SR[[spec-reviewer]]
-        SR -- gaps --> S
-    end
-    subgraph build [Build]
-        direction LR
-        T[Tests and code<br>testing, coding-standards] -- end of turn --> G{{devgate}}
-        G -- "checks fail or<br>a rule is broken" --> T
-        G -- "200+ lines<br>unreviewed" --> R[[diff-reviewer]]
-        R -- findings --> T
-        G -- passes --> D([Report and<br>suggested commits])
-    end
-    plan --> build
+    A([Request]) --> B[Clarify]
+    B --> C[Spec]
+    B -- small task --> D
+    C -- review --> SR[[spec-reviewer]]
+    SR -- gaps --> C
+    SR -- ok --> D[Code and tests]
+    D -- end of turn --> G{{devgate}}
+    G -- fails --> D
+    G -- 200+ lines --> R[[diff-reviewer]]
+    R -- findings --> D
+    G -- passes --> E([Report])
 ```
 
-Each layer is enforced differently:
+Clarify follows `clarify-first`, Spec follows `spec-writing`, and Code and tests
+follow `coding-standards` and `testing`. Each layer is enforced differently:
 
 | Layer | How it works | Can Claude skip it? |
 | --- | --- | --- |
