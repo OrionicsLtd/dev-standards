@@ -8,27 +8,70 @@
 <h1 align="center">dev-standards</h1>
 
 <p align="center">
-  Skills, reviewers and a quality gate for <a href="https://claude.com/claude-code">Claude Code</a>,
-  for codebases that have to last.
+  The coding standards we use at Orionics, packaged for
+  <a href="https://claude.com/claude-code">Claude Code</a>: skills that tell Claude
+  how to work, and hooks that check the result.
 </p>
 
 ---
 
-One-shot prompts work fine on a small repo. On a codebase you'll still be working
-on next year, every shortcut stays behind: a guess where a question was needed, a
-test that can't fail, a doc that no longer matches the code, a third copy of the
-same helper. They pile up, and every later change gets slower and riskier, for
-Claude as much as for you.
+A one-shot prompt can get a small project working. A large codebase stays workable
+only if each change keeps it readable and tested, and that is easy to skip when
+Claude writes most of the code. This repo makes Claude apply those standards
+without being reminded:
 
-dev-standards is how we hold the line at Orionics. It installs as one plugin:
+- **Ask, don't guess.** When a request could go more than one way, Claude asks or
+  checks instead of picking a plausible answer.
+- **Readable code.** Clear names, type hints and docstrings, small focused modules,
+  logic in pure functions with I/O at the edges, comments that give the reason
+  rather than repeat the code, and reuse before writing something new.
+- **Specs and tests.** Specs are numbered requirements, each with an acceptance test
+  written before the code. Unit tests cover the pure logic; integration tests go
+  through the real entry point.
+- **Docs that match the code.** Docs and specs are updated along with the code
+  they describe.
+- **Careful dependencies.** A dependency changes only when it must, and a new
+  package is checked for typosquats first.
+- **Checks before "done".** When Claude ends a turn, a hook runs the repo's checks
+  (ruff, pyright, mypy and pytest are found automatically; other languages list
+  their commands in `.claude/devgate.toml`). It blocks a change that pushes a file
+  past 400 lines or a package past 15 modules, unexplained `noqa`s, secrets,
+  planning notes in comments, and a report without a `Not verified:` line. 200 or
+  more new lines of code or config go to a reviewer agent that sees the diff
+  without the session's context.
 
-- **9 skills** that load when a task calls for them: ask before guessing, write
-  testable specs, test the pure core, keep dependencies, docs and context lean.
-- **2 reviewer agents** that read a diff or a spec cold, without the session's
-  context.
-- **A quality gate** that won't let Claude call a change done while your repo's
-  lint, type checks or tests fail, a large change is unreviewed, or the report
-  doesn't say what wasn't verified.
+It installs as one plugin: 9 skills, 2 reviewer agents and the hooks.
+
+## How it works
+
+```mermaid
+flowchart TD
+    subgraph plan [Plan]
+        direction LR
+        A([Request]) --> Q[Ask or check<br>clarify-first]
+        Q -- unclear --> Q
+        Q --> S[Spec, if the work is large<br>spec-writing]
+        S -- review --> SR[[spec-reviewer]]
+        SR -- gaps --> S
+    end
+    subgraph build [Build]
+        direction LR
+        T[Tests and code<br>testing, coding-standards] -- end of turn --> G{{devgate}}
+        G -- "checks fail or<br>a rule is broken" --> T
+        G -- "200+ lines<br>unreviewed" --> R[[diff-reviewer]]
+        R -- findings --> T
+        G -- passes --> D([Report and<br>suggested commits])
+    end
+    plan --> build
+```
+
+Each layer is enforced differently:
+
+| Layer | How it works | Can Claude skip it? |
+| --- | --- | --- |
+| Skills | Load when a task matches and guide how Claude works. | Yes, which is why the other two layers exist. |
+| Reviewer agents | Read the spec or diff without the session's context, so they don't share its assumptions. | `spec-writing` calls `spec-reviewer`; devgate requires `diff-reviewer` once 200 lines of code are unreviewed. |
+| Hooks | devgate runs the repo's checks and rules when Claude tries to end a turn. The context hooks guard large file reads. | Not silently. After three blocks in a row devgate lets the turn end and lists what is still open, and a repo can turn it off (see below). |
 
 ## Install
 
@@ -47,6 +90,20 @@ what the final report contains. The gate's style-rules message and the
 
 To copy files instead of using the plugin, see [docs/install.md](docs/install.md).
 
+### Recommended: rtk
+
+[rtk](https://github.com/rtk-ai/rtk) filters the output of shell commands (test
+runs, `git`, linters, searches) before it reaches Claude, which keeps the context
+window small. Nothing here depends on it.
+
+```bash
+brew install rtk
+rtk init -g --hook-only --auto-patch
+```
+
+[docs/install.md](docs/install.md#recommended-rtk) explains the flags and how to
+get back output rtk filtered out.
+
 ## What it looks like
 
 This is the gate's actual reply to a session that left a planning note in a code
@@ -60,7 +117,7 @@ src/export.py:6: comment wording `Phase 2: switch to streaming once the new writ
 ```
 
 Claude fixes the comment and tries again. After three blocks in a row the gate
-lets the turn end and lists what's still open, so it never traps a session.
+lets the turn end and lists what's still open.
 
 Some prompts to try:
 
@@ -83,18 +140,17 @@ Some prompts to try:
 | [`docs-maintenance`](skills/docs-maintenance/SKILL.md) | Keep specs and docs true to the code as it changes. |
 | [`dependency-safety`](skills/dependency-safety/SKILL.md) | Touch a dependency only when it has to, and check a new package isn't a typosquat. |
 | [`security-advisories`](skills/security-advisories/SKILL.md) | Check CVEs and security news against what you actually run, using free sources such as OSV, GHSA and NVD. Needs [`osv-scanner`](https://github.com/google/osv-scanner). |
-| [`lean-context`](skills/lean-context/SKILL.md) | Search before reading, read only the slices it needs, and write a handoff before a long session drags. |
+| [`lean-context`](skills/lean-context/SKILL.md) | Search before reading, read only the slices it needs, and write a handoff when a long session should move to a new one. |
 | [`writing-claude-md`](skills/writing-claude-md/SKILL.md) | Decide whether a rule belongs in CLAUDE.md, a hook or a setting, and keep those files short. |
 
 The quality gate is two agents and two sets of hooks:
 
 - [`diff-reviewer`](agents/diff-reviewer.md) reviews the uncommitted diff against
-  the request and any spec. It runs on Haiku, so reviews stay cheap.
+  the request and any spec, and proposes how to split it into commits. It runs on
+  Haiku, so reviews stay cheap.
 - [`spec-reviewer`](agents/spec-reviewer.md) reviews a spec against the code it
   will change, before anything is built.
-- [`devgate`](hooks/devgate) runs at the end of each turn. It runs the repo's own
-  checks and blocks secrets, unexplained `noqa`s, planning notes in comments,
-  oversized files and unreviewed large changes.
+- [`devgate`](hooks/devgate) is the end-of-turn hook described at the top.
 - [`context`](hooks/context) hooks stop whole reads of large files and, past 300k
   tokens, suggest a fresh session when a new task starts.
 
@@ -106,8 +162,9 @@ how devgate decides, and how to configure it.
 
 Once installed, the hooks run in every repo. devgate judges only lines the session
 itself wrote, but after a turn that changed code it runs the repo's checks, and
-pytest runs the whole suite. To turn it off for one repo, put `enabled = false` in that repo's `.claude/devgate.toml`.
-To turn off the whole plugin, run `claude plugin disable dev-standards@orionics`.
+pytest runs the whole suite. To turn it off for one repo, put `enabled = false`
+in that repo's `.claude/devgate.toml`. To turn off the whole plugin, run
+`claude plugin disable dev-standards@orionics`.
 
 ## License
 
