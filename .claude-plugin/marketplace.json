@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "orionics",
+  "description": "Orionics Ltd's Claude Code plugins.",
+  "owner": {
+    "name": "Orionics Ltd"
+  },
+  "plugins": [
+    {
+      "name": "dev-standards",
+      "source": "./",
+      "description": "Engineering standards for Claude Code: skills that guide how Claude works, two reviewer agents, and a quality gate that checks the work before Claude calls it done."
+    }
+  ]
+}

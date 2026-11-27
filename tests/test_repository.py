@@ -20,6 +20,7 @@ from repo_files import (
     length_problems,
     load_skills,
     name_problems,
+    plugin_problems,
     reference_problems,
     reviewer_problems,
 )
@@ -107,3 +108,7 @@ def test_repository_is_clean(check: str) -> None:
 
 def test_reviewer_name_agrees() -> None:
     assert reviewer_problems(ROOT) == ()
+
+
+def test_plugin_agrees_with_gate_and_settings() -> None:
+    assert plugin_problems(ROOT) == ()

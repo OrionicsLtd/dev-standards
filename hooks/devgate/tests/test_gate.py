@@ -102,8 +102,10 @@ def _launch(
     _fire(monkeypatch, "review-start", repo, tool_input=tool_input, tool_response=response)
 
 
-def _report(monkeypatch: pytest.MonkeyPatch, repo: Path, agent_id: str = "a1") -> None:
-    _fire(monkeypatch, "subagent-stop", repo, agent_type="diff-reviewer", agent_id=agent_id)
+def _report(
+    monkeypatch: pytest.MonkeyPatch, repo: Path, agent_id: str = "a1", agent: str = "diff-reviewer"
+) -> None:
+    _fire(monkeypatch, "subagent-stop", repo, agent_type=agent, agent_id=agent_id)
 
 
 def _lines(start: int, count: int) -> str:
@@ -120,6 +122,28 @@ def test_lines_added_while_a_review_runs_stay_unreviewed(
     _report(monkeypatch, repo)
     reason = _fire(monkeypatch, "stop", repo, last_assistant_message="done")["reason"]
     assert reason.startswith("6 added lines have not been independently reviewed")
+
+
+def test_the_plugin_scoped_reviewer_counts_as_review(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "app.py", "x = 1\n" + _lines(0, 10))
+    _launch(monkeypatch, repo, agent="dev-standards:diff-reviewer")
+    _write(monkeypatch, repo, "app.py", "x = 1\n" + _lines(0, 16))
+    _report(monkeypatch, repo, agent="dev-standards:diff-reviewer")
+    reason = _fire(monkeypatch, "stop", repo, last_assistant_message="done")["reason"]
+    assert reason.startswith("6 added lines have not been independently reviewed")
+
+
+def test_another_plugins_reviewer_does_not_count(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "app.py", "x = 1\n" + _lines(0, 10))
+    _report(monkeypatch, repo, agent="other-plugin:diff-reviewer")
+    reason = _fire(monkeypatch, "stop", repo, last_assistant_message="done")["reason"]
+    assert reason.startswith("10 added lines have not been independently reviewed")
 
 
 def test_a_running_review_lets_the_turn_end_until_it_reports(

@@ -1,0 +1,11 @@
+{
+  "name": "dev-standards",
+  "description": "Engineering standards for Claude Code: skills that guide how Claude works, two reviewer agents, and a quality gate that checks the work before Claude calls it done.",
+  "author": {
+    "name": "Orionics Ltd"
+  },
+  "homepage": "https://github.com/OrionicsLtd/dev-standards",
+  "repository": "https://github.com/OrionicsLtd/dev-standards",
+  "license": "MIT",
+  "keywords": ["code-quality", "testing", "specs", "code-review", "hooks"]
+}

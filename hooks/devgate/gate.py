@@ -11,6 +11,7 @@ from .config import Config
 from .diff import FileDiff, Snapshot, added_lines, git, line_key
 
 REVIEWER = "diff-reviewer"
+PLUGIN = "dev-standards"
 EVIDENCE = re.compile(r"^\W*(not verified|unverified)\b", re.IGNORECASE | re.MULTILINE)
 EVERY_FILE = ("",)  # every path ends with ""
 FIX = "Fix these before finishing:\n\n"
@@ -26,6 +27,11 @@ class Decision:
     notice: str = ""
     checked: str = ""
     settled: bool = True
+
+
+def is_reviewer(agent_type: str) -> bool:
+    """Whether a subagent is the reviewer; a plugin install names it `<plugin>:<agent>`."""
+    return agent_type in (REVIEWER, f"{PLUGIN}:{REVIEWER}")
 
 
 def code_fingerprint(files: tuple[FileDiff, ...], config: Config) -> str:

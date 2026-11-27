@@ -74,7 +74,7 @@ def _review_start(root: Path, event: dict) -> dict:
     unreviewed. A foreground reviewer holds the session until it reports, so it needs no record."""
     response = event.get("tool_response")
     launched = isinstance(response, dict) and response.get("status") == "async_launched"
-    if launched and event.get("tool_input", {}).get("subagent_type") == gate.REVIEWER:
+    if launched and gate.is_reviewer(event.get("tool_input", {}).get("subagent_type", "")):
         settings = config.load(root)
         state.start_review(root, response["agentId"], _change(root, settings), time.time())
     return {}
@@ -84,7 +84,7 @@ def _subagent_stop(root: Path, event: dict) -> dict:
     """Add the lines the reviewer was given to the reviewed set. A reviewer may end on a tool call
     rather than text, so its final message is not required. Without a launch record (a foreground
     run, or no PostToolUse hook) the change as it stands now is what it saw."""
-    if event.get("agent_type") == gate.REVIEWER:
+    if gate.is_reviewer(event.get("agent_type", "")):
         settings = config.load(root)
         current = _change(root, settings)
         agent_id = event.get("agent_id", "")

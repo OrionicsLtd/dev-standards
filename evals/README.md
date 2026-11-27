@@ -120,7 +120,7 @@ Lint:
   non-empty `description`; each `agents/<file>.md` has `name` equal to its file stem. A
   missing file, missing frontmatter or missing key is a problem, not a crash.
 - **R13** A skill description is at most 1024 characters.
-- **R14** In `skills/**/*.md`, `agents/*.md`, `CLAUDE.md` and `README.md`: every match of
+- **R14** In `skills/**/*.md`, `agents/*.md`, `CLAUDE.md`, `README.md` and `docs/*.md`: every match of
   `skills/([a-z0-9-]+)/` names an existing skill directory, every `agents/([a-z0-9-]+)\.md`
   an existing agent file, and every `` `([a-z0-9]+(?:-[a-z0-9]+)+)` `` is a skill, an
   agent or on the allowlist (`osv-scanner`, `exclude-newer`). A problem names file, line
@@ -130,6 +130,14 @@ Lint:
   entry in `settings.example.json` whose command runs devgate's `subagent-stop` has a
   `matcher` that, read as a regular expression, fully matches `REVIEWER`; at least one
   such entry exists.
+- **R16** The plugin agrees: `PLUGIN` in `hooks/devgate/gate.py` (read by parsing) equals
+  the `name` in `.claude-plugin/plugin.json` and is listed in
+  `.claude-plugin/marketplace.json`; every devgate `SubagentStop` entry in
+  `hooks/hooks.json` has a matcher that fully matches `<PLUGIN>:<REVIEWER>`, and at least
+  one exists; and `hooks/hooks.json` holds the same hooks as `settings.example.json`
+  (event, matcher, command and timeout), once `"$HOME/.claude/hooks/` and
+  `"${CLAUDE_PLUGIN_ROOT}/hooks/` are read as the same directory and `SubagentStop`
+  matchers are left to the check before.
 
 ## Acceptance tests
 
@@ -159,10 +167,12 @@ Lint:
 | R12 | `test_name_checks_report_mismatch_and_missing_frontmatter` | unit | `skills/x/SKILL.md` with `name: y`; dir with no `SKILL.md`; file without frontmatter; frontmatter without `description`; agent `a.md` with `name: b` → five problems |
 | R12 | `test_parse_frontmatter_reads_folded_and_plain_values` | unit | `>-` block over two lines → one space-joined string; plain `key: value` |
 | R13 | `test_long_descriptions_are_reported` | unit | 1024 chars passes, 1025 fails |
-| R14 | `test_dead_references_are_reported` | unit | fixture repo with `` `ghost-skill` ``, `skills/ghost/`, `agents/ghost.md`, `` `osv-scanner` ``, `` `testing` ``, `skills/<name>/` → three problems, each with file and line |
+| R14 | `test_dead_references_are_reported` | unit | fixture repo with `` `ghost-skill` ``, `skills/ghost/`, `agents/ghost.md`, `` `osv-scanner` ``, `` `testing` ``, `skills/<name>/`, and `` `docs-ghost` `` in `docs/guide.md` → four problems, each with file and line |
 | R12–R14 | `test_repository_is_clean[<check>]` | integration | this repo: no problems |
 | R15 | `test_reviewer_name_mismatch_is_reported` (parametrised) | unit | gate and agent disagree; matcher does not match; matcher is a prefix; matcher is an invalid regex; no entry runs `subagent-stop` → one problem each; `test_reviewer_matcher_alternation_is_accepted`: `rev\|other` → no problem |
 | R15 | `test_reviewer_name_agrees` | integration | this repo: no problems |
+| R16 | `test_plugin_disagreement_is_reported` (parametrised) | unit | manifest name differs; marketplace lists another plugin; unscoped `SubagentStop` matcher; a hook matcher drifts; a user-level path in `hooks/hooks.json`; no `PLUGIN` in gate → one problem each; `test_plugin_agrees_in_a_consistent_repo` → no problem |
+| R16 | `test_plugin_agrees_with_gate_and_settings` | integration | this repo: no problems |
 
 ## Edge cases
 
@@ -202,7 +212,7 @@ Lint:
 
 - `pyproject.toml` (new, root) — the runner devgate detects.
 - `evals/*.json`, `evals/README.md` (this file), `tests/` (new).
-- The README's Requirements section names the suite's command.
+- The Requirements section of `docs/install.md` names the suite's command.
 
 ## Open questions
 

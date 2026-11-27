@@ -11,6 +11,7 @@ from repo_files import (
     load_skills,
     name_problems,
     parse_frontmatter,
+    plugin_problems,
     reference_problems,
     reviewer_problems,
 )
@@ -113,6 +114,7 @@ def test_dead_references_are_reported(tmp_path: Path) -> None:
     )
     _put(tmp_path, "CLAUDE.md", "Follow skills/ghost/SKILL.md.\n")
     _put(tmp_path, "skills/real-skill/notes/extra.md", "Ask agents/ghost.md.\n")
+    _put(tmp_path, "docs/guide.md", "Run `real-agent`, then `docs-ghost`.\n")
     _put(tmp_path, "TODO.md", "Out of scope: `another-ghost`.\n")
 
     problems = reference_problems(tmp_path, allowed=frozenset({"osv-scanner"}))
@@ -122,6 +124,7 @@ def test_dead_references_are_reported(tmp_path: Path) -> None:
             "README.md:4: `ghost-skill` is not a skill, agent or allowed name",
             "CLAUDE.md:1: skills/ghost/ is not a skill directory",
             "skills/real-skill/notes/extra.md:1: agents/ghost.md is not an agent file",
+            "docs/guide.md:1: `docs-ghost` is not a skill, agent or allowed name",
         )
     )
 
@@ -183,3 +186,77 @@ def test_reviewer_missing_from_gate_is_reported(tmp_path: Path) -> None:
 
     assert len(problems) == 1
     assert "REVIEWER" in problems[0]
+
+
+PLUGIN_GATE = 'PLUGIN = "kit"\nREVIEWER = "rev"\n'
+USER_STOP = 'python3 -I "$HOME/.claude/hooks/run_devgate.py" subagent-stop'
+PLUGIN_STOP = 'python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/run_devgate.py" subagent-stop'
+USER_EDIT = 'python3 -I "$HOME/.claude/hooks/run_devgate.py" edit'
+PLUGIN_EDIT = 'python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/run_devgate.py" edit'
+
+
+def _hooks(stop_matcher: str, stop: str, edit: str, edit_matcher: str = "Edit") -> str:
+    def entry(matcher: str, command: str) -> list[dict]:
+        return [{"matcher": matcher, "hooks": [{"type": "command", "command": command}]}]
+
+    hooks = {"PostToolUse": entry(edit_matcher, edit), "SubagentStop": entry(stop_matcher, stop)}
+    return json.dumps({"hooks": hooks})
+
+
+def _plugin_repo(root: Path, **overrides: str) -> Path:
+    files = {
+        "hooks/devgate/gate.py": PLUGIN_GATE,
+        ".claude-plugin/plugin.json": json.dumps({"name": "kit"}),
+        ".claude-plugin/marketplace.json": json.dumps({"plugins": [{"name": "kit"}]}),
+        "settings.example.json": _hooks("rev", USER_STOP, USER_EDIT),
+        "hooks/hooks.json": _hooks("^kit:rev$", PLUGIN_STOP, PLUGIN_EDIT),
+    }
+    for relative, text in {**files, **overrides}.items():
+        _put(root, relative, text)
+    return root
+
+
+def test_plugin_agrees_in_a_consistent_repo(tmp_path: Path) -> None:
+    assert plugin_problems(_plugin_repo(tmp_path)) == ()
+
+
+@pytest.mark.parametrize(
+    ("relative", "text", "fragment"),
+    [
+        pytest.param(
+            ".claude-plugin/plugin.json", json.dumps({"name": "other"}), "plugin.json", id="name"
+        ),
+        pytest.param(
+            ".claude-plugin/marketplace.json",
+            json.dumps({"plugins": [{"name": "other"}]}),
+            "marketplace.json",
+            id="marketplace",
+        ),
+        pytest.param(
+            "hooks/hooks.json",
+            _hooks("^rev$", PLUGIN_STOP, PLUGIN_EDIT),
+            "'kit:rev'",
+            id="unscoped-matcher",
+        ),
+        pytest.param(
+            "hooks/hooks.json",
+            _hooks("^kit:rev$", PLUGIN_STOP, PLUGIN_EDIT, edit_matcher="Write"),
+            "differ",
+            id="matcher-drift",
+        ),
+        pytest.param(
+            "hooks/hooks.json",
+            _hooks("^kit:rev$", PLUGIN_STOP, USER_EDIT),
+            "differ",
+            id="user-path-in-plugin",
+        ),
+        pytest.param("hooks/devgate/gate.py", 'REVIEWER = "rev"\n', "PLUGIN", id="no-plugin"),
+    ],
+)
+def test_plugin_disagreement_is_reported(
+    tmp_path: Path, relative: str, text: str, fragment: str
+) -> None:
+    problems = plugin_problems(_plugin_repo(tmp_path, **{relative: text}))
+
+    assert len(problems) == 1
+    assert fragment in problems[0]
