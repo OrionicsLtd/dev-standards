@@ -14,7 +14,7 @@ When a choice could reasonably go more than one way, or an assumption about a li
 - A reviewer's contrived findings and unconfirmed risks go in the report for the user. Never turn them into code, tests or spec requirements, or widen the scope, without asking.
 - Brief a reviewer with the request, the spec path if any, and the evidence; never your own summary or reasons the change is right.
 - Make no commits while work is in progress.
-- Once `diff-reviewer` passes and its findings are fixed, suggest the commit, or several when the reviewed unit of work holds separate logical changes.
+- Once `diff-reviewer` passes and its findings are fixed, suggest the commits it proposed, adjusted for the fixes, as the `git add` and `git commit` commands to run.
 - Write each commit message as `type: summary`, then a body that says why.
 - End every report that changed code with: the commands run and their results, the requirements covered, sibling paths ruled out, problems noticed but left alone, the suggested commit or commits once `diff-reviewer` has passed, and a final `Not verified:` line naming what was not checked (`Not verified: nothing` if so).
 
