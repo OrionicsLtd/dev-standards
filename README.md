@@ -15,10 +15,21 @@
 
 ---
 
-A one-shot prompt can get a small project working. A large codebase stays workable
-only if each change keeps it readable and tested, and that is easy to skip when
-Claude writes most of the code. This repo makes Claude apply those standards
-without being reminded:
+When an agent writes most of the code, it's easy to end up with dark code: code
+that works, but that nobody has ever understood. A one-shot prompt gets away with
+that on a small project, but not on a large codebase.
+
+We keep it in check with three parts: the code, the tests, and the spec. Delete any
+one of them, and you should be able to regenerate it from the other two. That isn't
+always strictly true, but aiming for it is what makes the tests and specs good
+enough to matter.
+
+Small files and clear specs also help the next session: an agent
+can go straight to the module it needs instead of reading half the repo, so it
+should need less context and fewer tokens.
+
+This repo pushes agents toward these standards, and its hooks-check the parts a
+script can check:
 
 - **Ask, don't guess.** When a request could go more than one way, Claude asks or
   checks instead of picking a plausible answer.
