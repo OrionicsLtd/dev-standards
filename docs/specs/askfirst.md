@@ -333,6 +333,15 @@ that runs `hooks/run_askfirst.py` as a subprocess with an event on stdin.
 - `PreToolUse` `permissionDecision` takes `allow`, `deny`, `ask` or `defer`.
   A hook `ask` still prompts in auto mode. A hook decision never overrides a
   matching `deny` or `ask` rule. Applied by R12.
+- Matching hooks run in parallel. When several PreToolUse hooks return
+  different decisions, `deny` > `defer` > `ask` > `allow`, so a hook that
+  returns no decision cannot cancel askfirst's `ask`.
+- Hooks fire for subagent tool calls, with `agent_id` in the input. A
+  background subagent's permission prompt is shown in the main session,
+  naming the subagent. Subagents inherit `bypassPermissions`, `acceptEdits`
+  and auto mode from the main session. Applied by R14.
+- `bypassPermissions` "disables permission prompts", and only deny rules
+  still block in it.
 - Plugins have no permissions key, so a hook is the only way a plugin can make
   Claude ask. This is why askfirst is a hook.
 - Bash rules match per subcommand after stripping bare `xargs`. They do not
@@ -385,12 +394,14 @@ R7 unwraps `rtk` whichever of the two texts askfirst sees.
 
 ## Open questions
 
-None blocking. These risks are not verified and can't be tested offline:
+None blocking. The docs leave these open, and they can't be tested offline:
 
-- What a hook `ask` does in a background subagent, which may have no one to
-  answer the prompt. The call is probably refused.
-- Whether a hook `ask` prompts in `bypassPermissions` mode. The docs don't say.
-- How Claude Code merges askfirst's `ask` with rtk's `updatedInput` on the
-  same call. Matching hooks run in parallel, and the docs don't say how their
-  replies combine. R7 handles either text, but whether the prompt shows needs
-  one live session to confirm.
+- Whether a hook `ask` from a background subagent reaches the main session
+  the way a permission prompt does. The docs describe that path only for
+  permission prompts in general.
+- Whether a hook `ask` prompts in `bypassPermissions` or `acceptEdits`.
+  `bypassPermissions` disables prompts, so askfirst is likely off there.
+  Only a deny rule would hold in that mode, and "always ask" ruled those out.
+- Whether rtk's `updatedInput` is applied, and shown in the prompt, when
+  askfirst asks on the same call. R7 handles either text, so the prompt
+  shows either way. Only the command text in it is in doubt.
