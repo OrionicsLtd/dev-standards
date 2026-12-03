@@ -19,19 +19,27 @@ existing format if one exists, open it with the repo's status header, and add it
 to the specs index (see `docs-maintenance`). An implementation plan is a build
 order within the spec, or a temporary companion folded back into it once built.
 
+A spec describes an area of the system, not a change to it, so a later reader
+finds how something works in one place. Before drafting, find the spec that
+covers the area in the specs index. A change to that area edits its spec in
+place, as `docs-maintenance` describes; only a new area gets a new spec, named
+for the area, not for the change. The exception is work that changes no
+behaviour (a move, a rename, a cleanup): its spec describes the change, is
+named for it, and goes once built, like a plan.
+
 ## Before drafting
 
-Grill the user first. Ask one question at a time, each with your best guess so
-the answer can be "yes", until the goal, the non-goals and the edge-case
-categories are settled. Skip what the request, an earlier answer or the code
-already settles (see `clarify-first`), and stop once you can predict the
-answers. Anything still unsettled goes under Open questions. If no one can
-answer, follow `clarify-first` on a user who can't be reached.
+Grill the user first. Ask one question at a time, each with a recommendation
+and what it rests on (see `clarify-first`), until the goal, the non-goals and
+the edge-case categories are settled. Skip what the request, an earlier answer
+or the code already settles, and stop once you can predict the answers. Record
+each answer under Decisions as you go; anything still unsettled goes under Open
+questions. If no one can answer, follow `clarify-first` on a user who can't be
+reached.
 
-If the request holds capabilities that can each be tested on their own, write
-one spec per capability. Agree the split and the build order with the user
-before drafting the first, and add the specs to the specs index in that order,
-each with its own row.
+If the request holds capabilities that can each be tested on their own, agree
+with the user which spec each one goes into and the order to build them in
+before drafting.
 
 ## Structure
 
@@ -46,7 +54,8 @@ each with its own row.
    "given X, the command does Y". Include the failure behaviour, not just the
    happy path. State the rule, not the user's examples of it: the examples
    become test cases, and the requirement says what holds for every input of
-   that kind (see `clarify-first`).
+   that kind (see `clarify-first`). A requirement not yet built carries the
+   *(not built)* mark (see `docs-maintenance`).
 5. **Acceptance tests** — for each requirement, the test that proves it: input,
    expected output, the test's name and its level (unit, or integration
    when the requirement changes what an entry point accepts or does). Work
@@ -85,13 +94,20 @@ each with its own row.
    registry, orchestrator, config) and every doc, skill, prompt or README that
    describes the area and must change with it, the specs index included. This
    list is what the reviewer checks the diff against.
-9. **Open questions** — decisions the user must make. Resolve them before
-   implementing (see `clarify-first`).
+9. **Decisions** — each question settled while drafting: the decision, who
+   settled it (the user, the code, or a default you took and stated), and what
+   it rests on — the evidence for a fact (a path and symbol, a command to
+   re-run, a doc) or the trade-off for a choice. A decision resting on a
+   premise no one checked says so. A decision stays in the spec as long as the
+   design it explains does.
+10. **Open questions** — decisions the user must make. Resolve them before
+    implementing (see `clarify-first`).
 
 ## Building from a spec
 
 1. Have the spec reviewed: run `spec-reviewer` with the user's request and the
-   spec path, and wait for its result. Resolve its high and med findings and the
+   spec path, plus, for a spec being amended, the requirements added or
+   changed, and wait for its result. Resolve its high and med findings and the
    open questions before writing tests; take its contrived findings and
    unconfirmed risks to the user rather than into new requirements. Re-review
    once when its verdict asks, passing the earlier findings.
@@ -101,9 +117,11 @@ each with its own row.
 3. Implement until they pass; add tests for edge cases found on the way.
 4. Walk the Wiring list; exercise the change through its real entry point at no
    cost (dry run, fixtures, recorded responses — never a paid call).
-5. Run `diff-reviewer` with the spec path; it maps each requirement to code.
+5. Run `diff-reviewer` with the spec path and the requirements this change
+   builds; it maps each one to code.
 6. If the implementation had to deviate, fold it back into the spec in the same
-   change, as `docs-maintenance` describes.
+   change, and clear the *(not built)* marks on what was built, as
+   `docs-maintenance` describes.
 
 Requirement ids live in the spec only. Code, comments and test names describe
 behaviour (`test_merge_keeps_newest_entry`), never `R3` or the spec section.

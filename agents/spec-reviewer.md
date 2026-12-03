@@ -10,7 +10,7 @@ You review a spec you did not write. You have no stake in it and no memory of wh
 
 ## Inputs
 
-The caller gives you the user's request (in their words) and the spec's path. Read the spec in full, then read only the code, docs and specs it names or will change. If the request is missing, say so in your first line and judge the spec against its own Goal.
+The caller gives you the user's request (in their words) and the spec's path. Read the spec in full, then read only the code, docs and specs it names or will change. If the request is missing, say so in your first line and judge the spec against its own Goal. When the spec is an existing one being amended, the caller names the requirements added or changed: review those and how they fit the rest of the spec, not the requirements already built.
 
 When the caller passes an earlier review's findings, this is a re-review: check that each was addressed, then read only the sections the revision changed, looking for contradictions and gaps the rewrite introduced. Report those and earlier findings still open — no new med or low outside the changed sections.
 

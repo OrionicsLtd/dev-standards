@@ -40,9 +40,10 @@ request's examples came from), at domain rules, which need independent worked
 examples, at figures a model would otherwise have to compute, and at data sources
 and wiring. It uses the same severity scale and reach tags as `diff-reviewer`,
 names the risks it couldn't confirm in the same way, and limits a re-review to the
-sections the revision changed. `spec-writing` calls it before any tests are
-written, and devgate ignores it, so a spec review never stands in for a code
-review.
+sections the revision changed. On an existing spec being amended, it reviews the
+requirements added or changed, not those already built. `spec-writing` calls it
+before any tests are written, and devgate ignores it, so a spec review never
+stands in for a code review.
 
 ## How devgate decides
 
