@@ -43,6 +43,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Bash|Read|Edit|MultiEdit|Write|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$HOME/.claude/hooks/run_askfirst.py\"",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [

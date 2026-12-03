@@ -1,5 +1,6 @@
 """Routing evals and lint run against this repository's own skills, agents and eval files."""
 
+import json
 from collections.abc import Callable
 from itertools import combinations
 from pathlib import Path
@@ -27,6 +28,7 @@ from repo_files import (
 from tfidf import collides, fit, pair_scores, rank, routes_to
 
 ROOT = Path(__file__).resolve().parents[1]
+ASKFIRST_MATCHER = "Bash|Read|Edit|MultiEdit|Write|Grep"
 DESCRIPTION_LIMIT = 1024
 COLLISION_CEILING = 0.35
 ALLOWED_NAMES = frozenset({"osv-scanner", "exclude-newer"})
@@ -112,3 +114,13 @@ def test_reviewer_name_agrees() -> None:
 
 def test_plugin_agrees_with_gate_and_settings() -> None:
     assert plugin_problems(ROOT) == ()
+
+
+@pytest.mark.parametrize("path", ["hooks/hooks.json", "settings.example.json"])
+def test_askfirst_is_wired(path: str) -> None:
+    entries = json.loads((ROOT / path).read_text())["hooks"]["PreToolUse"]
+    assert any(
+        entry.get("matcher") == ASKFIRST_MATCHER
+        and any(hook["command"].endswith('/run_askfirst.py"') for hook in entry["hooks"])
+        for entry in entries
+    )

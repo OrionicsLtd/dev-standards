@@ -50,6 +50,10 @@ script can check:
   planning notes in comments, and a report without a `Not verified:` line. 200 or
   more new lines of code or config go to a reviewer agent that sees the diff
   without the session's context.
+- **Ask before damage.** Claude asks you first before it deletes files, changes
+  git state (`add`, `commit`, `push`, `reset` and the like), writes to GitHub or
+  GitLab, or touches a likely secret file such as `.env`, however the command is
+  wrapped.
 
 It installs as one plugin: 9 skills, 2 reviewer agents and the hooks.
 
@@ -77,7 +81,7 @@ follow `coding-standards` and `testing`. Each layer is enforced differently:
 | --- | --- | --- |
 | Skills | Load when a task matches and guide how Claude works. | Yes, which is why the other two layers exist. |
 | Reviewer agents | Read the spec or diff without the session's context, so they don't share its assumptions. | `spec-writing` calls `spec-reviewer`; devgate requires `diff-reviewer` once 200 lines of code are unreviewed. |
-| Hooks | devgate runs the repo's checks and rules when Claude tries to end a turn. The context hooks guard large file reads. | Not silently. After three blocks in a row devgate lets the turn end and lists what is still open, and a repo can turn it off (see below). |
+| Hooks | devgate runs the repo's checks and rules when Claude tries to end a turn. The context hooks guard large file reads. askfirst makes Claude ask before a call that could do damage. | Not silently. After three blocks in a row devgate lets the turn end and lists what is still open, and a repo can turn it off (see below). askfirst has no switch short of disabling the plugin. |
 
 ## Install
 
@@ -149,7 +153,7 @@ Some prompts to try:
 | [`lean-context`](skills/lean-context/SKILL.md) | Search before reading, read only the slices it needs, and write a handoff when a long session should move to a new one. |
 | [`writing-claude-md`](skills/writing-claude-md/SKILL.md) | Decide whether a rule belongs in CLAUDE.md, a hook or a setting, and keep those files short. |
 
-The quality gate is two agents and two sets of hooks:
+The quality gate is two agents and three sets of hooks:
 
 - [`diff-reviewer`](agents/diff-reviewer.md) reviews the uncommitted diff against
   the request and any spec, and proposes how to split it into commits. It runs on
@@ -159,6 +163,10 @@ The quality gate is two agents and two sets of hooks:
 - [`devgate`](hooks/devgate) is the end-of-turn hook described at the top.
 - [`context`](hooks/context) hooks stop whole reads of large files and, past 300k
   tokens, suggest a fresh session when a new task starts.
+- [`askfirst`](hooks/askfirst) makes Claude ask before it deletes files, changes
+  git state, writes to GitHub or GitLab, or touches a likely secret file. It
+  reads each command the way the shell would, so `bash -c`, `sudo`, `xargs` and
+  absolute paths don't get around it ([spec](docs/specs/askfirst.md)).
 
 [docs/skills.md](docs/skills.md) says more about each skill.
 [docs/quality-gate.md](docs/quality-gate.md) explains what the reviewers check,
@@ -171,6 +179,10 @@ itself wrote, but after a turn that changed code it runs the repo's checks, and
 pytest runs the whole suite. To turn it off for one repo, put `enabled = false`
 in that repo's `.claude/devgate.toml`. To turn off the whole plugin, run
 `claude plugin disable dev-standards@orionics`.
+
+askfirst has no per-repo switch on purpose: a file in the repo is one Claude
+could edit to get around it. It never blocks a call, only asks, so it stays on
+unless you disable the plugin.
 
 ## License
 

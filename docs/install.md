@@ -25,7 +25,7 @@ cp -n CLAUDE.md ~/.claude/CLAUDE.md   # -n keeps an existing one; merge by hand 
 ```
 
 `cp -R` merges into existing directories and overwrites files with the same name.
-The quality gate and the context hooks also need the `hooks` block from
+The quality gate, the context hooks and askfirst also need the `hooks` block from
 [`settings.example.json`](../settings.example.json) merged into
 `~/.claude/settings.json`; add its entries to any event lists you already have
 rather than replacing them. Repeat that merge after each update, because a missing
@@ -33,14 +33,15 @@ entry quietly switches off part of the gate. Agents load when a session starts, 
 start a new one afterwards.
 
 Use one route or the other. With both the plugin and copied files, every skill and
-agent appears twice and every hook runs twice.
+agent appears twice and every hook runs twice, so askfirst asks twice for each
+guarded call.
 
 ## Recommended: rtk
 
 [rtk](https://github.com/rtk-ai/rtk) filters the output of shell commands (test
 runs, `git`, linters, searches) before it reaches Claude. It is optional; nothing
 here depends on it. It covers the Bash tool only: Read, Grep and Glob pass through
-untouched, and the context hooks are what cover Read.
+untouched, and the context hooks and askfirst are what cover Read.
 
 ```bash
 brew install rtk
@@ -67,7 +68,7 @@ without filtering. Telemetry is off by default and sends nothing until you run
 
 ## Requirements and tests
 
-The quality gate and the context hooks need `python3` 3.12 or newer on your
+The quality gate, the context hooks and askfirst need `python3` 3.12 or newer on your
 `PATH`. You can run their tests with
 `cd hooks && uv run --no-project --with pytest pytest`.
 
