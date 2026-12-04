@@ -51,9 +51,9 @@ script can check:
   more new lines of code or config go to a reviewer agent that sees the diff
   without the session's context.
 - **Ask before damage.** Claude asks you first before it deletes files, changes
-  git state (`add`, `commit`, `push`, `reset` and the like), writes to GitHub or
-  GitLab, or touches a likely secret file such as `.env`, however the command is
-  wrapped.
+  git state (`add` except `git add -N`, `commit`, `push`, `reset` and the
+  like), writes to GitHub or GitLab, or touches a likely secret file such as
+  `.env`, however the command is wrapped.
 
 It installs as one plugin: 9 skills, 2 reviewer agents and the hooks.
 

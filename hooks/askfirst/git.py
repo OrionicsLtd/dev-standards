@@ -2,10 +2,10 @@
 
 import re
 from collections.abc import Callable, Sequence
+from itertools import takewhile
 
 ALWAYS = frozenset(
     {
-        "add",
         "am",
         "apply",
         "checkout",
@@ -31,6 +31,8 @@ ALWAYS = frozenset(
         "update-ref",
     }
 )
+# Intent-to-add records that a path will be added, never its content.
+ADD_INTENT = frozenset({"-N", "--intent-to-add"})
 VALUE_GLOBALS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"})
 BRANCH_LONG = frozenset({"--delete", "--move", "--force"})
 BRANCH_SHORT = frozenset("dDmMfC")
@@ -92,6 +94,11 @@ def _first_positional(rest: Sequence[str]) -> str | None:
     return next((word for word in rest if not word.startswith("-")), None)
 
 
+def _add(rest: Sequence[str]) -> bool:
+    options = {word for word in takewhile(lambda word: word != "--", rest) if word.startswith("-")}
+    return not (options and options <= ADD_INTENT)
+
+
 def _branch(rest: Sequence[str]) -> bool:
     return any(
         word in BRANCH_LONG
@@ -145,6 +152,7 @@ def _worktree(rest: Sequence[str]) -> bool:
 
 
 CONDITIONAL: dict[str, Callable[[Sequence[str]], bool]] = {
+    "add": _add,
     "branch": _branch,
     "stash": _stash,
     "tag": _tag,

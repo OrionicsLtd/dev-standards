@@ -10,7 +10,6 @@ FORGE = "writes to GitHub or GitLab"
 SECRET = "touches a likely secret file"
 
 GIT_ALWAYS = (
-    "add -A",
     "am p.patch",
     "apply p.diff",
     "checkout -b x",
@@ -36,6 +35,12 @@ GIT_ALWAYS = (
     "update-ref refs/heads/x abc",
 )
 GIT_CONDITIONAL = (
+    "git add -A",
+    "git add f",
+    "git add -N -u",
+    "git add -N -p",
+    "git add -Nf x",
+    "git add -- -N",
     "git branch -D x",
     "git branch -df x",
     "git branch -C a b",
@@ -89,6 +94,11 @@ GIT_READS = (
     "git stash show -p",
     "git",
     "git --version",
+    "git add -N f",
+    "git -C repo add -N f",
+    "git add --intent-to-add a b",
+    "git add f -N",
+    "git add -N -- -f",
 )
 FORGE_WRITES = (
     "gh pr create",
