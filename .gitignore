@@ -38,3 +38,5 @@ htmlcov/
 *.log
 
 uv.lock
+# Specs used while building; kept locally
+docs/specs/

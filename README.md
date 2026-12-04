@@ -166,7 +166,7 @@ The quality gate is two agents and three sets of hooks:
 - [`askfirst`](hooks/askfirst) makes Claude ask before it deletes files, changes
   git state, writes to GitHub or GitLab, or touches a likely secret file. It
   reads each command the way the shell would, so `bash -c`, `sudo`, `xargs` and
-  absolute paths don't get around it ([spec](docs/specs/askfirst.md)).
+  absolute paths don't get around it.
 
 [docs/skills.md](docs/skills.md) says more about each skill.
 [docs/quality-gate.md](docs/quality-gate.md) explains what the reviewers check,

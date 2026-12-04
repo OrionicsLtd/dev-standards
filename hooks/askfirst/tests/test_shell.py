@@ -98,6 +98,52 @@ def test_escapes_and_continuations(text: str, expected: tuple[tuple[str, ...], .
     assert simple_commands(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("echo '$(rm x)'", (("echo", "$(rm x)"),)),
+        ("echo '`rm x`'", (("echo", "`rm x`"),)),
+        ("echo '<(rm x)'", (("echo", "<(rm x)"),)),
+        (
+            "grep -o '`t_[a-z]*`' f.md | tr -d '`'",
+            (("grep", "-o", "`t_[a-z]*`", "f.md"), ("tr", "-d", "`")),
+        ),
+        ('grep "a<(b" f', (("grep", "a<(b", "f"),)),
+        (
+            "sed -n \"$(grep -n 'f(' a | cut -d: -f1),+5p\" a",
+            (
+                ("grep", "-n", "f(", "a"),
+                ("cut", "-d:", "-f1"),
+                ("sed", "-n", "$(grep -n 'f(' a | cut -d: -f1),+5p", "a"),
+            ),
+        ),
+        ("echo $(grep -c 'a)' f)", (("grep", "-c", "a)", "f"), ("echo", "$(grep -c 'a)' f)"))),
+    ],
+)
+def test_quoted_substitution_characters_are_literal(
+    text: str, expected: tuple[tuple[str, ...], ...]
+) -> None:
+    assert simple_commands(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'echo "it\'s $(rm x)"',
+        "echo \\'`rm x`\\'",
+        'echo $(echo "(" && rm x)',
+        "git status # it's\necho `rm x`",
+        "echo $'\\'' $(rm x) \\'",
+        "echo \"$(echo ')' && rm x)\"",
+        "echo $((echo ')' ; echo) ; rm x)",
+        "echo $((echo a) ; rm x)",
+        "echo $$'\\' `rm x` 'a'",
+    ],
+)
+def test_a_quote_bash_does_not_see_hides_no_substitution(text: str) -> None:
+    assert ("rm", "x") in simple_commands(text)
+
+
 def test_empty_text_has_no_commands() -> None:
     assert simple_commands("   \n ") == ()
 

@@ -1,7 +1,7 @@
 """Find every simple command a Bash text would run, split the way the shell splits it."""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 from . import wrappers
@@ -17,6 +17,8 @@ KEYWORDS = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!"}
 # Headers and closers that run nothing. `[[` tests run nothing either, so their words go unread.
 NO_COMMAND = frozenset({"case", "esac", "for", "select", "fi", "done", "function", "[["})
 DOUBLE_QUOTE_ESCAPES = frozenset('"\\$`\n')
+# Characters after which an unquoted `#` starts a comment.
+WORD_BREAKS = frozenset(" \t\n;&|()<>")
 HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z0-9_.-]+)\2")
 # Private-use characters stand in for substitutions, so the lexer never sees their bodies.
 PLACEHOLDER = re.compile("\ue000([0-9]+)\ue001")
@@ -41,6 +43,14 @@ class _Token:
 class _Substitution:
     source: str
     body: str | None  # None for arithmetic, which runs nothing
+
+
+@dataclass(frozen=True)
+class _Piece:
+    start: int
+    end: int
+    substitution: _Substitution | None = None
+    paren: str = ""  # "(" or ")" when the piece is an unquoted parenthesis
 
 
 def simple_commands(text: str) -> tuple[tuple[str, ...], ...]:
@@ -117,31 +127,85 @@ def _substitute(text: str) -> tuple[str, tuple[_Substitution, ...]]:
     """`text` with each top-level substitution replaced by a placeholder, and the table."""
     out: list[str] = []
     table: list[_Substitution] = []
-    index = 0
-    while index < len(text):
-        if text.startswith("$((", index):
-            end = _closing(text, index + 3, depth=2)
-            table.append(_Substitution(text[index : end + 1], None))
-        elif text.startswith(("$(", "<(", ">("), index):
-            end = _closing(text, index + 2, depth=1)
-            table.append(_Substitution(text[index : end + 1], text[index + 2 : end]))
-        elif text[index] == "`" and not _escaped(text, index):
-            end = _backtick_end(text, index + 1)
-            table.append(_Substitution(text[index : end + 1], text[index + 1 : end]))
+    for piece in _pieces(text, 0):
+        if piece.substitution is None:
+            out.append(text[piece.start : piece.end])
         else:
-            out.append(text[index])
-            index += 1
-            continue
-        out.append(f"\ue000{len(table) - 1}\ue001")
-        index = end + 1
+            table.append(piece.substitution)
+            out.append(f"\ue000{len(table) - 1}\ue001")
     return "".join(out), tuple(table)
 
 
+def _pieces(text: str, start: int) -> Iterator[_Piece]:
+    """`text` from `start` in pieces, quoted the way bash quotes it: nothing starts inside
+    single quotes or a comment, while `$(` and backticks still do inside double quotes."""
+    index, double, word_start = start, False, True
+    while index < len(text):
+        found = _substitution_at(text, index, double=double)
+        if found is not None:
+            yield found
+            index, word_start = found.end, False
+            continue
+        char = text[index]
+        if char == '"':
+            double = not double
+        if double or char in '"\\':
+            piece = _Piece(index, index + (2 if char == "\\" else 1))
+        else:
+            piece = _unquoted_piece(text, index, word_start=word_start)
+        yield piece
+        index, word_start = piece.end, not double and char in WORD_BREAKS
+
+
+def _unquoted_piece(text: str, index: int, *, word_start: bool) -> _Piece:
+    """The piece at `index` outside double quotes, where a backslash is already handled."""
+    char = text[index]
+    if text.startswith("$$", index):
+        return _Piece(index, index + 2)
+    if char == "'" or text.startswith("$'", index):
+        return _Piece(index, _single_quote_end(text, index))
+    if char == "#" and word_start:
+        newline = text.find("\n", index)
+        return _Piece(index, len(text) if newline == -1 else newline)
+    return _Piece(index, index + 1, paren=char if char in "()" else "")
+
+
+def _substitution_at(text: str, index: int, *, double: bool) -> _Piece | None:
+    if text.startswith("$(", index) or (not double and text.startswith(("<(", ">("), index)):
+        end = _closing(text, index + 2, depth=1) + 1
+        body = text[index + 2 : end - 1]
+        # Bash reads `$((…))` as arithmetic only when its body is one `(…)` group;
+        # `$((echo a) ; rm x)` is a command substitution that starts with a subshell.
+        if text.startswith("$((", index) and _closing(body, 1, depth=1) == len(body) - 1:
+            return _Piece(index, end, _Substitution(text[index:end], None))
+        return _Piece(index, end, _Substitution(text[index:end], body))
+    if text[index] == "`":
+        end = _backtick_end(text, index + 1) + 1
+        return _Piece(index, end, _Substitution(text[index:end], text[index + 1 : end - 1]))
+    return None
+
+
+def _single_quote_end(text: str, start: int) -> int:
+    """The index after the `'\u2026'` or `$'\u2026'` string at `start`, or the end of an
+    unterminated one, which the lexer rejects later. Only `$'\u2026'` lets a backslash escape
+    its quote."""
+    ansi = text.startswith("$'", start)
+    index = start + (2 if ansi else 1)
+    while index < len(text):
+        if ansi and text[index] == "\\":
+            index += 2
+        elif text[index] == "'":
+            return index + 1
+        else:
+            index += 1
+    return len(text)
+
+
 def _closing(text: str, start: int, depth: int) -> int:
-    for index in range(start, len(text)):
-        depth += {"(": 1, ")": -1}.get(text[index], 0)
+    for piece in _pieces(text, start):
+        depth += {"(": 1, ")": -1}.get(piece.paren, 0)
         if depth == 0:
-            return index
+            return piece.start
     raise ValueError("unterminated substitution")
 
 
