@@ -96,7 +96,8 @@ Names are the cheapest documentation — spend care on them.
 
 - **Functions: short, ~3 words max.** If you need more, the function is usually
   doing too much — split it. (`parse_row`, not `parse_row_and_validate_and_store`.)
-  Test names are the exception: as long as the behaviour they state.
+  Test names are the exception: they state the behaviour, in a few words (see
+  `testing`).
 - **Variables: descriptive but concise** — `pending_rows`, not `pr` and not
   `the_list_of_pending_rows`.
 - **Classes: noun phrases** — `BankParser`, `MerchantMapping`, `ParsedTransaction`.
@@ -172,7 +173,9 @@ Write them with the `testing` skill.
 
 ## Verify before done
 
-Run the repo's lint/format, type checks, and tests after the change, then exercise
+Run the repo's lint/format, type checks, and tests after the change (the tests
+for what you changed while editing, the full suite once at the end; see
+`testing`), then exercise
 it through its real entry point without spending money (dry runs, fixtures,
 mocked or recorded responses; never paid API or model calls). "It should work"
 isn't done; see the global

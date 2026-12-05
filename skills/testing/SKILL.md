@@ -68,9 +68,29 @@ description: >-
   directory, never in a `test_*` module another one imports. When a test needs a
   sibling's helper, move the helper there.
 - **One behaviour per test**, named for it (`test_merge_keeps_newest_entry`); use
-  table-driven cases (pytest's `parametrize`) rather than a loop.
+  table-driven cases (pytest's `parametrize`) rather than a loop. An integration
+  test may assert every outcome of the one run it sets up, rather than repeat an
+  expensive setup for each assert.
+- **Build expensive fixtures once.** When setup is slow (real git repos, a
+  pipeline replayed up to the state under test), build it once per module or
+  session and give each test its own copy
+  (`shutil.copytree(shared, tmp_path / "repo")`), so tests stay independent.
 - **Layout follows the repo.** Where there is none, keep integration tests in their
   own directory so each level can run alone.
+
+## Running tests
+
+The full suite is the check before work is reported done, not after every edit.
+
+- While editing, run lint, the type checker and the tests for what you changed:
+  their test files, `-k` on the behaviour, `--lf` for the last failures. A
+  change to a shared module or `conftest.py` also runs the tests that use it.
+- Run the full suite once per unit of work, after the last code change (see
+  the order in CLAUDE.md). Run it in parallel (`-n auto`) when the repo has
+  pytest-xdist; adding it is a dependency change (see `dependency-safety`).
+- When the suite is slow, measure before cutting tests (`--durations=20`). Setup
+  repeated in every test usually costs far more than the number of fast unit
+  tests.
 
 ## Fixing a bug
 
@@ -97,5 +117,6 @@ description: >-
   directory at any depth, plus `*_test.*`, `*.test.*`, `*.spec.*` and `conftest.py`
   (pytest's convention, so a production `test_mode.py` is skipped too). Split a file by the behaviour
   under test once it is hard to navigate.
-- Test names are as long as the behaviour they state; no docstring when the name
-  says it all.
+- Test names may run past the ~3 words of function names, but state only the
+  behaviour; the reason or context goes in a one-line docstring, not the name.
+  No docstring when the name says it all.
