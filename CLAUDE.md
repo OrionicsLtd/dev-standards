@@ -6,11 +6,11 @@ When a choice could reasonably go more than one way, or an assumption about a li
 
 ## Done means verified
 
-- Before reporting code work as done: lint, type-check and test with the repo's own tools, then exercise the change through its real entry point (`--help`, a dry run, the command on a fixture or recorded responses). Passing unit tests is not the same as wired in.
+- Before reporting code work as done: lint, type-check and run the full test suite with the repo's own tools, then exercise the change through its real entry point (`--help`, a dry run, the command on a fixture or recorded responses). Passing unit tests is not the same as wired in.
 - Verification never costs money: no paid model or API calls, cloud jobs or on-chain transactions. Use mocks, fixtures, recorded responses or a dry-run mode; if none exists and only a paid run would prove it, say so under `Not verified:` and leave the decision to the user.
 - When you change a name, flag, behaviour or file, grep docs, skills, prompts and specs for the old one and update them in the same change.
 - When you fix one path, find its siblings (same pattern, same switch, same schema) and fix or rule out each.
-- Order the work: implement → lint, type-check, test → the `diff-reviewer` agent once per unit of work, waiting for its result (the Stop hook insists on larger changes) → fix its high and med findings, and lows that take a line → then any expensive end-to-end verification (rebuilds, re-measurements, live runs) once, last. A re-review gets the earlier findings and the files changed since, not the whole diff. Re-review once when the verdict or the Stop hook asks for it, and a second time only if that re-review found a high; then list what is still open in the report and stop.
+- Order the work: implement → lint, type-check and the tests for what you changed → the `diff-reviewer` agent once per unit of work, waiting for its result (the Stop hook insists on larger changes) → fix its high and med findings, and lows that take a line → the full test suite, once → then any expensive end-to-end verification (rebuilds, re-measurements, live runs) once, last. A re-review gets the earlier findings and the files changed since, not the whole diff. Re-review once when the verdict or the Stop hook asks for it, and a second time only if that re-review found a high; then list what is still open in the report and stop.
 - A reviewer's contrived findings and unconfirmed risks go in the report for the user. Never turn them into code, tests or spec requirements, or widen the scope, without asking.
 - Brief a reviewer with the request, the spec path if any, and the evidence; never your own summary or reasons the change is right.
 - Make no commits while work is in progress.
