@@ -99,9 +99,17 @@ belongs in a subpackage, and the end-of-turn notice names the package.
 
 ## Configuring devgate
 
-Each repository can override the defaults in `.claude/devgate.toml`:
+Settings live in your own `~/.claude/dev-standards.toml`, never in a repository,
+so a repo you clone can't turn its gate off. The file holds one table per repo,
+keyed by its path (absolute or `~/…`), and one sub-table per hook. A repo's
+settings also apply to its worktrees; a table keyed by the worktree's own path
+overrides them key by key. devgate reads only its own `devgate` sub-tables, and
+ignores any `.claude/devgate.toml` inside a repo. A mistake in another repo's
+table doesn't affect this one, but a TOML syntax error anywhere in the file
+turns devgate off in every repo until it is fixed; the error goes to stderr.
 
 ```toml
+["~/Documents/Repos/my-app".devgate]
 enabled = true            # false turns the gate off for this repo
 review_threshold = 200    # unreviewed added lines before diff-reviewer is required
 review_expiry = 3600      # seconds before a review that never reported counts as abandoned
@@ -112,7 +120,15 @@ max_modules = 15         # code modules a package may hold before a new one bloc
 size_exempt = ['legacy/*']   # globs the size and module limits skip; replaces the default (test files, Markdown)
 extra_banned = ['\bTicket-\d+\b']   # more comment patterns to reject
 
-[[checks]]                # replaces detection; {py} expands to the changed Python files
+[["~/Documents/Repos/my-app".devgate.checks]]   # replaces detection; {py} expands to the changed Python files
 name = "lint"
 cmd = "npm run lint"
+
+["~/Documents/Repos/analytics".askfirst]
+allowed_secrets = [".env"]   # askfirst lets these files through; see the README
 ```
+
+askfirst asks before an edit tool or shell command that names this file, so
+Claude doesn't casually switch the gate off or allow itself a secret. A script
+can still write it; the README's [Turning it off](../README.md#turning-it-off)
+shows how to lock the file.

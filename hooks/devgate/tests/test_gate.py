@@ -16,6 +16,22 @@ from devgate import cli, state
 PASSING_REPORT = "Ran pytest.\nNot verified: nothing"
 
 
+@pytest.fixture(autouse=True)
+def home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A temp HOME, so the user's own settings never reach a test."""
+    path = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(path))
+    return path
+
+
+def _configure(repo: Path, settings: str) -> None:
+    """Give `repo` these devgate settings in the user's shared settings file."""
+    text = settings.replace("[[checks]]", f'[["{repo}".devgate.checks]]')
+    path = Path.home() / ".claude/dev-standards.toml"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(f'["{repo}".devgate]\n{text}')
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     def git(*args: str) -> None:
@@ -24,8 +40,7 @@ def repo(tmp_path: Path) -> Path:
     git("init", "-q")
     git("config", "user.email", "t@example.com")
     git("config", "user.name", "t")
-    (tmp_path / ".claude").mkdir()
-    (tmp_path / ".claude/devgate.toml").write_text("checks = []\nreview_threshold = 5\n")
+    _configure(tmp_path, "checks = []\nreview_threshold = 5\n")
     (tmp_path / "app.py").write_text("x = 1\n")
     git("add", ".")
     git("commit", "-qm", "init")
@@ -163,7 +178,7 @@ def test_an_abandoned_review_stops_counting_as_running(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = "checks = []\nreview_threshold = 5\nreview_expiry = 0\n"
-    (repo / ".claude/devgate.toml").write_text(config)
+    _configure(repo, config)
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "app.py", "x = 1\n" + _lines(0, 10))
     _launch(monkeypatch, repo)
@@ -175,7 +190,7 @@ def test_a_review_outliving_the_expiry_still_counts_for_its_launch(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = "checks = []\nreview_threshold = 5\nreview_expiry = 0\n"
-    (repo / ".claude/devgate.toml").write_text(config)
+    _configure(repo, config)
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "app.py", "x = 1\n" + _lines(0, 10))
     _launch(monkeypatch, repo)
@@ -261,7 +276,7 @@ def test_failing_check_blocks_with_its_output(repo: Path, monkeypatch: pytest.Mo
     config = (
         'review_threshold = 999\n[[checks]]\nname = "lint"\ncmd = "sh -c \'echo bad; exit 1\'"\n'
     )
-    (repo / ".claude/devgate.toml").write_text(config)
+    _configure(repo, config)
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "app.py", "x = 2\n")
     reply = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
@@ -360,7 +375,7 @@ def test_checks_and_style_judge_only_this_sessions_files(
 name = "lint"
 cmd = "sh -c 'echo $@; exit 1' sh {py}"
 """
-    (repo / ".claude/devgate.toml").write_text(check)
+    _configure(repo, check)
     _fire(monkeypatch, "session-start", repo)
     _fire(monkeypatch, "session-start", repo, session_id="s2")
     _write(monkeypatch, repo, "tool.py", "y = 2\n", "s2")
@@ -417,7 +432,7 @@ def test_secret_in_a_doc_blocks_without_running_checks(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = 'checks = [{ name = "boom", cmd = "false" }]\nreview_threshold = 5\n'
-    (repo / ".claude/devgate.toml").write_text(config)
+    _configure(repo, config)
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "notes.md", f"token: {GITHUB_TOKEN}\n")
     reply = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
@@ -444,7 +459,7 @@ def test_session_suppression_blocks_the_stop(repo: Path, monkeypatch: pytest.Mon
 
 
 def test_missing_tool_blocks_until_named(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (repo / ".claude/devgate.toml").write_text(MISSING_LINT)
+    _configure(repo, MISSING_LINT)
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "b.py", "x = 2\ny = 3\n")
     first = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
@@ -461,7 +476,7 @@ def test_missing_tool_blocks_until_named(repo: Path, monkeypatch: pytest.MonkeyP
 
 
 def test_missing_tool_keeps_checks_unrecorded(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (repo / ".claude/devgate.toml").write_text(MISSING_LINT)
+    _configure(repo, MISSING_LINT)
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "b.py", _lines(0, 10))
     first = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
@@ -484,7 +499,7 @@ def test_review_request_names_what_the_reviewer_gets(
 
 def test_check_output_never_echoes_a_secret(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config = 'checks = [{ name = "echo", cmd = "sh -c \'cat \\"$@\\"; exit 1\' sh {py}" }]\n'
-    (repo / ".claude/devgate.toml").write_text(config + "review_threshold = 5\n")
+    _configure(repo, config + "review_threshold = 5\n")
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "b.py", f'TOKEN = "{GITHUB_TOKEN}"\n')
     reason = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)["reason"]
@@ -504,9 +519,7 @@ def _package(repo: Path, name: str, modules: int) -> None:
 def test_a_module_that_crowds_its_package_blocks(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (repo / ".claude/devgate.toml").write_text(
-        "checks = []\nreview_threshold = 999\nmax_modules = 3\n"
-    )
+    _configure(repo, "checks = []\nreview_threshold = 999\nmax_modules = 3\n")
     _package(repo, "pkg", 3)
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "pkg/tests/test_m1.py", "x = 2\n")
@@ -520,7 +533,7 @@ def test_files_git_ignores_do_not_count_toward_a_package(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = "checks = []\nreview_threshold = 999\nmax_modules = 3\n"
-    (repo / ".claude/devgate.toml").write_text(config)
+    _configure(repo, config)
     (repo / ".gitignore").write_text("pkg/_version.py\n")
     _package(repo, "pkg", 2)
     (repo / "pkg/_version.py").write_text("v = 1\n")
@@ -533,7 +546,7 @@ def test_a_module_deleted_in_the_same_change_frees_its_place(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = "checks = []\nreview_threshold = 999\nmax_modules = 3\n"
-    (repo / ".claude/devgate.toml").write_text(config)
+    _configure(repo, config)
     _package(repo, "pkg", 3)
     _fire(monkeypatch, "session-start", repo)
     (repo / "pkg/m0.py").unlink()
@@ -545,7 +558,7 @@ def test_modules_at_the_repository_root_form_a_package(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = "checks = []\nreview_threshold = 999\nmax_modules = 2\n"
-    (repo / ".claude/devgate.toml").write_text(config)
+    _configure(repo, config)
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "cli.py", "x = 2\n")
     assert _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT) == {}
@@ -557,9 +570,7 @@ def test_modules_at_the_repository_root_form_a_package(
 def test_an_already_crowded_package_goes_to_the_reviewer_not_into_the_block(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (repo / ".claude/devgate.toml").write_text(
-        "checks = []\nreview_threshold = 5\nmax_modules = 3\n"
-    )
+    _configure(repo, "checks = []\nreview_threshold = 5\nmax_modules = 3\n")
     _package(repo, "pkg", 5)
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "pkg/m9.py", _lines(0, 10))

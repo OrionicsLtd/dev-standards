@@ -45,7 +45,7 @@ script can check:
   package is checked for typosquats first.
 - **Checks before "done".** When Claude ends a turn, a hook runs the repo's checks
   (ruff, pyright, mypy and pytest are found automatically; other languages list
-  their commands in `.claude/devgate.toml`). It blocks a change that pushes a file
+  their commands in `~/.claude/dev-standards.toml`). It blocks a change that pushes a file
   past 400 lines or a package past 15 modules, unexplained `noqa`s, secrets,
   planning notes in comments, and a report without a `Not verified:` line. 200 or
   more new lines of code or config go to a reviewer agent that sees the diff
@@ -176,13 +176,47 @@ how devgate decides, and how to configure it.
 
 Once installed, the hooks run in every repo. devgate judges only lines the session
 itself wrote, but after a turn that changed code it runs the repo's checks, and
-pytest runs the whole suite. To turn it off for one repo, put `enabled = false`
-in that repo's `.claude/devgate.toml`. To turn off the whole plugin, run
+pytest runs the whole suite. To turn it off for one repo, add a table for that
+repo to your own `~/.claude/dev-standards.toml`:
+
+```toml
+["~/Documents/Repos/my-app".devgate]
+enabled = false
+```
+
+The file is yours, not the repo's, so a cloned repo can't switch anything off.
+[docs/quality-gate.md](docs/quality-gate.md#configuring-devgate) lists every
+setting. To turn off the whole plugin, run
 `claude plugin disable dev-standards@orionics`.
 
-askfirst has no per-repo switch on purpose: a file in the repo is one Claude
-could edit to get around it. It never blocks a call, only asks, so it stays on
-unless you disable the plugin.
+askfirst has no switch short of disabling the plugin. The one thing it lets you
+change is which secret files it lets through, listed by exact path for each repo:
+
+```toml
+["~/Documents/Repos/analytics".askfirst]
+allowed_secrets = [".env"]
+```
+
+After that, Claude can read or pass `~/Documents/Repos/analytics/.env` without
+asking, but only when it names that exact file. A relative `.env` counts from the
+session's directory, or after a leading `cd` to an absolute or `~/` path.
+Deleting or staging it still asks, and so does any edit of `dev-standards.toml`
+that Claude's edit tools or a shell command name.
+
+A script that writes the file gets past that check. To stop any tool changing
+the file, set the system immutable flag on macOS:
+
+```bash
+sudo chflags schg ~/.claude/dev-standards.toml
+```
+
+Writing it, renaming another file over it and deleting it then fail, and
+clearing the flag needs sudo, which asks for your password. To edit the file
+yourself, run `sudo chflags noschg ~/.claude/dev-standards.toml`, edit, and set
+the flag again. The user flag `uchg` blocks the same writes, but Claude can
+clear it without a password. Either flag protects the file, not its path:
+moving `~/.claude` aside and creating a new one puts an unlocked file in its
+place. Nor does it stop anyone disabling the plugin.
 
 ## License
 

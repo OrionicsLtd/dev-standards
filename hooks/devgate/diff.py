@@ -44,6 +44,13 @@ def find_root(cwd: Path) -> Path | None:
         return None
 
 
+def main_root(root: Path) -> Path:
+    """Return the main working tree of the repository `root` belongs to; `root` itself unless it
+    is a linked worktree."""
+    common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    return Path(common).parent
+
+
 def parse(text: str) -> list[FileDiff]:
     """Parse `git diff -U0` output into per-file added lines."""
     files: list[FileDiff] = []

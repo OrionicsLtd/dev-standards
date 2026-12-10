@@ -1,4 +1,4 @@
-"""Per-repository gate settings: detected from the repo's tooling, overridable per repo."""
+"""Per-repository gate settings: detected from the repo's tooling, overridable by the user."""
 
 import shutil
 import tomllib
@@ -6,7 +6,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-OVERRIDE = Path(".claude/devgate.toml")
+from .diff import main_root
+
+# User-level, so a cloned repo can't turn its own gate off. askfirst reads the same file.
+SETTINGS = Path(".claude/dev-standards.toml")
+SECTION = "devgate"
 
 CODE_SUFFIXES = (".py", ".pyi", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".sol", ".sh", ".java")
 # Prose is left out: docs and specs can be long, and the reviewer reaches the ones a code change
@@ -113,13 +117,32 @@ def detect(root: Path) -> tuple[Check, ...]:
     return tuple(checks)
 
 
+def _overrides(root: Path, home: Path) -> dict[str, Any]:
+    """The user's devgate settings for `root`: its main checkout's, then its own on top."""
+    path = home / SETTINGS
+    if not path.exists():
+        return {}
+    targets = dict.fromkeys((main_root(root).resolve(), root.resolve()))
+    tables: dict[Path, dict[str, Any]] = {}
+    # Only this repo's tables are checked: a mistake in another repo's must not turn this gate off.
+    for key, table in tomllib.loads(path.read_text()).items():
+        repo = home / key[2:] if key.startswith("~/") else Path(key)
+        if not (isinstance(table, dict) and SECTION in table and repo.is_absolute()):
+            continue
+        if repo.resolve() not in targets:
+            continue
+        if not isinstance(table[SECTION], dict):
+            raise ValueError(f"{key!r}.{SECTION} in {path} is not a table")
+        tables[repo.resolve()] = table[SECTION]
+    return {key: value for target in targets for key, value in tables.get(target, {}).items()}
+
+
 def load(root: Path) -> Config:
-    """Return the repository's config: detected checks, then any override file on top."""
+    """Return the repository's config: detected checks, then the user's settings for it on top."""
     config = Config(checks=detect(root))
-    override = root / OVERRIDE
-    if not override.exists():
+    raw = _overrides(root, Path.home())
+    if not raw:
         return config
-    raw = tomllib.loads(override.read_text())
     if "checks" in raw:
         raw["checks"] = tuple(Check(**entry) for entry in raw["checks"])
     if "extra_banned" in raw:
