@@ -76,8 +76,9 @@ def _review_start(root: Path, event: dict) -> dict:
     """Record the change a background reviewer was launched on, so edits made while it runs stay
     unreviewed. A foreground reviewer holds the session until it reports, so it needs no record."""
     response = event.get("tool_response")
-    launched = isinstance(response, dict) and response.get("status") == "async_launched"
-    if launched and gate.is_reviewer(event.get("tool_input", {}).get("subagent_type", "")):
+    if not isinstance(response, dict) or response.get("status") != "async_launched":
+        return {}
+    if gate.is_reviewer(event.get("tool_input", {}).get("subagent_type", "")):
         settings = config.load(root)
         state.start_review(root, response["agentId"], _change(root, settings), time.time())
     return {}
