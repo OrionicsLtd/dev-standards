@@ -1,7 +1,9 @@
 """Checks found from the tooling a repository already has at its root, one group per ecosystem."""
 
 import json
+import shlex
 import shutil
+import subprocess
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -30,6 +32,8 @@ SCRIPTS = (
 )
 # What `npm init` writes as the test script; running it would fail every turn.
 NPM_PLACEHOLDER = "no test specified"
+# Seconds to wait for the project's interpreter to answer whether it has a module.
+PROBE_TIMEOUT = 30
 GOLANGCI_CONFIGS = (".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json")
 
 
@@ -46,6 +50,23 @@ def _runner(root: Path) -> str:
 
 def _has(root: Path, tool: dict[str, Any], key: str, *files: str) -> bool:
     return key in tool or any((root / name).exists() for name in files)
+
+
+def _imports(run: str, root: Path, module: str) -> bool:
+    """Whether the project's own environment, reached through `run`, can import `module`. Without
+    a runner the pytest on PATH may sit in any interpreter, so the answer is no."""
+    if not run:
+        return False
+    try:
+        probe = subprocess.run(
+            [*shlex.split(f"{run}python"), "-c", f"import {module}"],
+            cwd=root,
+            capture_output=True,
+            timeout=PROBE_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return probe.returncode == 0
 
 
 def _python(root: Path) -> list[Check]:
@@ -65,7 +86,8 @@ def _python(root: Path) -> list[Check]:
     python_project = pyproject.exists() or (root / "setup.py").exists()
     has_pytest = _has(root, tool, "pytest", "pytest.ini", "conftest.py", "tests")
     if python_project and has_pytest and (run or shutil.which("pytest")):
-        command = f"{run}pytest -q -x --no-header -p no:cacheprovider"
+        parallel = " -n auto" if _imports(run, root, "xdist") else ""
+        command = f"{run}pytest -q -x --no-header -p no:cacheprovider{parallel}"
         checks.append(Check("pytest", command, suffixes=PYTHON))
     return checks
 

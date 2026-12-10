@@ -60,7 +60,7 @@ without any of them simply runs none:
 
 | Found | Checks |
 | --- | --- |
-| ruff, pyright, mypy or pytest config | those tools, through `uv` or `poetry` when the project has a lock file |
+| ruff, pyright, mypy or pytest config | those tools, through `uv` or `poetry` when the project has a lock file; pytest with `-n auto` when the project's environment, reached through `uv`, `poetry` or `.venv`, imports pytest-xdist |
 | `package.json` | its `format:check`/`fmt:check`, `lint`, `typecheck`/type-check and `test` scripts, through the package manager its lock file names |
 | `go.mod` | `gofmt -d`, `go vet`, `go test`, and golangci-lint when it has a config and is installed |
 | `Cargo.toml` | `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` |
