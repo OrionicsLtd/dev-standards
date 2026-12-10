@@ -244,6 +244,15 @@ def test_concurrent_launches_and_reports_are_all_recorded(repo: Path) -> None:
     assert state.reviewed(repo) == lines
 
 
+def test_backlog_keeps_the_day_a_file_was_first_seen(repo: Path) -> None:
+    state.note_oversized(repo, {"big.py": 450}, "2026-01-05")
+    state.note_oversized(repo, {"big.py": 470, "new.py": 410}, "2026-02-09")
+    assert state.backlog(repo) == {
+        "big.py": {"lines": 470, "since": "2026-01-05"},
+        "new.py": {"lines": 410, "since": "2026-02-09"},
+    }
+
+
 def test_other_subagents_do_not_stamp(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "app.py", "x = 1\n" + "".join(f"y{i} = {i}\n" for i in range(10)))

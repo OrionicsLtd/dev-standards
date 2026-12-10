@@ -17,6 +17,7 @@ PLUGIN = "dev-standards"
 EVIDENCE = re.compile(r"^\W*(not verified|unverified)\b", re.IGNORECASE | re.MULTILINE)
 EVERY_FILE = ("",)  # every path ends with ""
 FIX = "Fix these before finishing:\n\n"
+LISTED_PATHS = 8
 
 
 @dataclass(frozen=True)
@@ -142,7 +143,7 @@ def _review_request(pending: Counter[str], mine: tuple[FileDiff, ...], config: C
     notes = style.dense(mine, config)
     lines = [
         f"{sum(pending.values())} added lines have not been independently reviewed "
-        f"({', '.join(paths[:8])}{' …' if len(paths) > 8 else ''}).",
+        f"({', '.join(paths[:LISTED_PATHS])}{' …' if len(paths) > LISTED_PATHS else ''}).",
         f"Run the `{REVIEWER}` agent. Give it the user's request in their words, the path of any "
         "spec or design doc this work implements, and the evidence (the commands run and their "
         "results); never your own summary or reasons the change is right. Fix what it confirms, "
@@ -194,6 +195,7 @@ def evaluate(
     config: Config,
     message: str,
     reviewing: bool,
+    today: str,
 ) -> Decision:
     """Return whether the turn may end; checks re-run only when code changed since they passed.
 
@@ -229,7 +231,7 @@ def evaluate(
     # Files already oversized that grew further never block: they go on the split backlog, which
     # every session start shows, and in the notice.
     grown = style.grown(touched, lengths, config)
-    state.note_oversized(root, {path: length for path, length, _ in grown})
+    state.note_oversized(root, {path: length for path, length, _ in grown}, today)
     candidates = style.growing(touched, lengths, config)
     if reviewing:
         waiting = f"devgate: `{REVIEWER}` is still running; the report is checked once it is back."

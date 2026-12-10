@@ -4,6 +4,7 @@ import json
 import sys
 import time
 from collections import Counter
+from datetime import date
 from pathlib import Path
 
 from . import config, gate, state
@@ -114,7 +115,8 @@ def _stop(root: Path, event: dict) -> dict:
     message = event.get("last_assistant_message", "")
     reviewing = state.reviewing(root, time.time(), settings.review_expiry)
     written = state.written(root, event["session_id"])
-    decision = gate.evaluate(root, snap, session, written, settings, message, reviewing)
+    today = date.today().isoformat()
+    decision = gate.evaluate(root, snap, session, written, settings, message, reviewing, today)
     session.checked = decision.checked or session.checked
     if decision.reason and session.blocks < settings.max_blocks:
         session.blocks += 1

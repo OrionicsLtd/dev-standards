@@ -10,7 +10,6 @@ from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
-from datetime import date
 from pathlib import Path
 
 from .diff import git
@@ -130,12 +129,11 @@ def save_backlog(root: Path, entries: dict[str, dict]) -> None:
     (directory(root) / "oversized.json").write_text(json.dumps(entries, indent=1, sort_keys=True))
 
 
-def note_oversized(root: Path, sizes: dict[str, int], today: str | None = None) -> None:
-    """Add or refresh oversized files on the split backlog, keeping when each was first seen."""
+def note_oversized(root: Path, sizes: dict[str, int], today: str) -> None:
+    """Add or refresh oversized files on the split backlog, keeping each one's first-seen date."""
     if not sizes:
         return
     entries = backlog(root)
-    day = today or date.today().isoformat()
     for path, lines in sizes.items():
-        entries[path] = {"lines": lines, "since": entries.get(path, {}).get("since", day)}
+        entries[path] = {"lines": lines, "since": entries.get(path, {}).get("since", today)}
     save_backlog(root, entries)
