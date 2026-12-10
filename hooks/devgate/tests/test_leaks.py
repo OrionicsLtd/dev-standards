@@ -2,9 +2,9 @@
 holds no literal key; the public Hardhat/Anvil keys below are the only exception."""
 
 import pytest
+from devgate_builders import file_diff
 
 from devgate.config import Config
-from devgate.diff import FileDiff
 from devgate.findings import Finding
 from devgate.leaks import leaks
 from devgate.style import banned
@@ -61,20 +61,16 @@ LINES = [(kind, f'token = "{secret}"', secret) for kind, secret in SAMPLES] + [
 ]
 
 
-def _file(path: str, *lines: str) -> FileDiff:
-    return FileDiff(path, tuple(enumerate(lines, start=1)), 0, True)
-
-
 def _kinds(*lines: str) -> list[str]:
     return [str(finding).split("possible ", 1)[1].split(";")[0] for finding in _found(*lines)]
 
 
 def _found(*lines: str) -> list[Finding]:
-    return leaks((_file("a.txt", *lines),))
+    return leaks((file_diff("a.txt", *lines),))
 
 
-@pytest.mark.parametrize(("kind", "line", "secret"), LINES)
-def test_each_secret_kind_is_found(kind: str, line: str, secret: str) -> None:
+@pytest.mark.parametrize(("kind", "line"), [(kind, line) for kind, line, _ in LINES])
+def test_each_secret_kind_is_found(kind: str, line: str) -> None:
     assert _kinds(line) == [kind]
 
 
@@ -112,16 +108,25 @@ def test_a_line_yields_one_finding_per_kind() -> None:
     assert _kinds(f"a = '{token}', b = '{token}'") == ["GitHub token"]
 
 
-def test_public_dev_keys_pass() -> None:
-    lines = [f'PRIVATE_KEY = "{key}"' for key in DEV_KEYS]
-    lines += [f"PRIVATE_KEY={DEV_KEYS[0][2:].upper()}", f'MNEMONIC = "{DEV_MNEMONIC}"']
-    assert _kinds(*lines) == []
+@pytest.mark.parametrize(
+    "line",
+    [
+        *(f'PRIVATE_KEY = "{key}"' for key in DEV_KEYS),
+        f"PRIVATE_KEY={DEV_KEYS[0][2:].upper()}",
+        f'MNEMONIC = "{DEV_MNEMONIC}"',
+    ],
+)
+def test_public_dev_keys_pass(line: str) -> None:
+    assert _kinds(line) == []
+
+
+def test_a_key_one_digit_off_a_dev_key_is_found() -> None:
     changed = DEV_KEYS[0][:-1] + "1"
     assert _kinds(f'PRIVATE_KEY = "{changed}"') == ["hex private key"]
 
 
 def test_banned_wording_does_not_echo_a_secret() -> None:
     token = "ghp_" + "a1" * 18
-    (finding,) = banned((_file("a.py", f"x = 1  # WP3 {token}"),), Config())
+    (finding,) = banned((file_diff("a.py", f"x = 1  # WP3 {token}"),), Config())
     assert finding.message == "comment wording (not shown: the line holds a possible secret)"
     assert not any(token[i : i + 8] in str(finding) for i in range(len(token) - 7))

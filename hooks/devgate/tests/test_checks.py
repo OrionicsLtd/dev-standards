@@ -3,23 +3,18 @@
 from pathlib import Path
 
 import pytest
+from devgate_builders import executable
 
-from devgate.checks import Result, run
+from devgate.checks import run
 from devgate.config import Check
-from devgate.gate import _summary
 
-SPAWN_ERROR = """#!/bin/sh
-echo "error: Failed to spawn: \\`$3\\`" >&2
+SPAWN_ERROR = """echo "error: Failed to spawn: \\`$3\\`" >&2
 echo "Caused by: No such file or directory (os error 2)" >&2
-exit 2
-"""
+exit 2"""
 
 
 def _runner(tmp_path: Path, body: str) -> Path:
-    script = tmp_path / "fake-uv"
-    script.write_text(body)
-    script.chmod(0o755)
-    return script
+    return executable(tmp_path / "fake-uv", body)
 
 
 def test_missing_binary_is_not_a_pass(tmp_path: Path) -> None:
@@ -37,7 +32,7 @@ def test_runner_that_cannot_spawn_the_tool_is_missing(tmp_path: Path) -> None:
 
 
 def test_spawn_failure_for_the_tool_is_found_after_others(tmp_path: Path) -> None:
-    body = "#!/bin/sh\necho 'error: Failed to spawn: `other`' >&2\n" + SPAWN_ERROR.split("\n", 1)[1]
+    body = "echo 'error: Failed to spawn: `other`' >&2\n" + SPAWN_ERROR
     fake = _runner(tmp_path, body)
     result = run(Check("pyright", f"{fake} run --quiet pyright"), tmp_path, ("a.py",), 10)
     assert result.missing and result.output == "pyright not installed"
@@ -46,23 +41,14 @@ def test_spawn_failure_for_the_tool_is_found_after_others(tmp_path: Path) -> Non
 @pytest.mark.parametrize(
     "body",
     [
-        "#!/bin/sh\necho boom >&2\nexit 2\n",
-        "#!/bin/sh\necho 'error: Failed to spawn: `other`' >&2\nexit 2\n",
+        "echo boom >&2\nexit 2",
+        "echo 'error: Failed to spawn: `other`' >&2\nexit 2",
     ],
 )
 def test_other_runner_errors_are_failures(tmp_path: Path, body: str) -> None:
     fake = _runner(tmp_path, body)
     result = run(Check("pyright", f"{fake} run --quiet pyright"), tmp_path, ("a.py",), 10)
     assert not result.missing and not result.passed
-
-
-def test_summary_lists_missing_checks() -> None:
-    results = [
-        Result("ruff", True, 1.0),
-        Result("pyright", False, 0.0, "pyright not installed", missing=True),
-        Result("mypy", True, 0.0, skipped=True),
-    ]
-    assert _summary(results, []) == "devgate: ruff ✓ · pyright – not installed (1s)"
 
 
 ECHO_FAIL = "sh -c 'echo \"$@\"; exit 1' sh"
@@ -126,20 +112,20 @@ def test_files_expansion_is_an_ordered_sublist(
 
 @pytest.mark.parametrize("message", ["sh: eslint: command not found", "sh: 1: eslint: not found"])
 def test_exit_127_is_a_missing_tool(tmp_path: Path, message: str) -> None:
-    fake = _runner(tmp_path, f"#!/bin/sh\necho '{message}' >&2\nexit 127\n")
+    fake = _runner(tmp_path, f"echo '{message}' >&2\nexit 127")
     result = run(Check("lint", str(fake)), tmp_path, ("a.ts",), 10)
     assert result.missing and not result.passed
     assert result.output == "eslint not installed"
 
 
 def test_exit_127_without_message_names_the_command(tmp_path: Path) -> None:
-    fake = _runner(tmp_path, "#!/bin/sh\nexit 127\n")
+    fake = _runner(tmp_path, "exit 127")
     result = run(Check("lint", f"{fake} run lint"), tmp_path, ("a.ts",), 10)
     assert result.missing and result.output == f"{fake} not installed"
 
 
 def test_other_exit_codes_still_fail(tmp_path: Path) -> None:
-    fake = _runner(tmp_path, "#!/bin/sh\necho 'sh: eslint: command not found' >&2\nexit 3\n")
+    fake = _runner(tmp_path, "echo 'sh: eslint: command not found' >&2\nexit 3")
     result = run(Check("lint", str(fake)), tmp_path, ("a.ts",), 10)
     assert not result.missing and not result.passed
 

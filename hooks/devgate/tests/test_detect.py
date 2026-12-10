@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from devgate_builders import executable
 
 from devgate.checks import Check
 from devgate.detect import detect
@@ -23,9 +24,7 @@ def bin_dir(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Monkey
 
 def _install(bin_dir: Path, *tools: str) -> None:
     for tool in tools:
-        fake = bin_dir / tool
-        fake.write_text("#!/bin/sh\nexit 0\n")
-        fake.chmod(0o755)
+        executable(bin_dir / tool, "exit 0")
 
 
 def _package(root: Path, **scripts: str) -> None:
@@ -140,8 +139,13 @@ def test_golangci_lint_needs_config_and_binary(
         _install(bin_dir, "golangci-lint")
     lint = Check("golangci-lint", "golangci-lint run", True, (".go",))
     assert (lint in detect(tmp_path)) == found
-    if found:
-        assert _names(tmp_path) == ["gofmt", "go-vet", "golangci-lint", "go-test"]
+
+
+def test_golangci_lint_runs_between_vet_and_test(tmp_path: Path, bin_dir: Path) -> None:
+    (tmp_path / "go.mod").write_text("module x\n")
+    (tmp_path / ".golangci.yml").write_text("")
+    _install(bin_dir, "golangci-lint")
+    assert _names(tmp_path) == ["gofmt", "go-vet", "golangci-lint", "go-test"]
 
 
 def test_cargo_checks(tmp_path: Path) -> None:
@@ -205,10 +209,8 @@ def test_pytest_runs_in_parallel_when_the_environment_has_xdist(
     tmp_path: Path, bin_dir: Path, has_xdist: bool, parallel: bool
 ) -> None:
     """The fake `uv` answers the import probe as the project's environment would."""
-    uv = bin_dir / "uv"
     code = 0 if has_xdist else 1
-    uv.write_text(f'#!/bin/sh\ncase "$*" in *"import xdist"*) exit {code};; *) exit 2;; esac\n')
-    uv.chmod(0o755)
+    executable(bin_dir / "uv", f'case "$*" in *"import xdist"*) exit {code};; *) exit 2;; esac')
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\n# pytest-xdist\n')
     (tmp_path / "uv.lock").write_text("")
     (tmp_path / "tests").mkdir()

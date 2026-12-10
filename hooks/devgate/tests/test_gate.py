@@ -4,48 +4,36 @@ import difflib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from devgate_builders import executable
 
 from devgate import cli, state
 
 PASSING_REPORT = "Ran pytest.\nNot verified: nothing"
+LAUNCHER = Path(__file__).resolve().parents[2] / "run_devgate.py"
 
-
-@pytest.fixture(autouse=True)
-def home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A temp HOME, so the user's own settings never reach a test."""
-    path = tmp_path_factory.mktemp("home")
-    monkeypatch.setenv("HOME", str(path))
-    return path
+pytestmark = pytest.mark.usefixtures("home")
 
 
 def _configure(repo: Path, settings: str) -> None:
     """Give `repo` these devgate settings in the user's shared settings file."""
     text = settings.replace("[[checks]]", f'[["{repo}".devgate.checks]]')
-    path = Path.home() / ".claude/dev-standards.toml"
-    path.parent.mkdir(exist_ok=True)
-    path.write_text(f'["{repo}".devgate]\n{text}')
+    (Path.home() / ".claude/dev-standards.toml").write_text(f'["{repo}".devgate]\n{text}')
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    def git(*args: str) -> None:
-        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
-
-    git("init", "-q")
-    git("config", "user.email", "t@example.com")
-    git("config", "user.name", "t")
-    _configure(tmp_path, "checks = []\nreview_threshold = 5\n")
-    (tmp_path / "app.py").write_text("x = 1\n")
-    git("add", ".")
-    git("commit", "-qm", "init")
-    return tmp_path
+def repo(tmp_path: Path, make_repo: Callable[[Path], Path]) -> Path:
+    path = make_repo(tmp_path / "repo")
+    _configure(path, "checks = []\nreview_threshold = 5\n")
+    return path
 
 
 def _fire(monkeypatch: pytest.MonkeyPatch, hook: str, repo: Path, **fields: object) -> dict:
@@ -352,12 +340,18 @@ def test_a_rewrite_records_only_the_lines_its_patch_adds(
     assert state.written(repo, "s1") == Counter({"app.py\0y0 = 0": 1, "app.py\0y1 = 1": 1})
 
 
-def test_edits_outside_the_repository_are_ignored(
+def test_an_edit_outside_the_repository_is_ignored(
     repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     outside = tmp_path_factory.mktemp("elsewhere") / "other.py"
     tool_input = {"file_path": str(outside), "content": "y = 2\n"}
     assert _fire(monkeypatch, "edit", repo, tool_input=tool_input) == {}
+    assert state.written(repo, "s1") == Counter()
+
+
+def test_an_edit_without_a_file_path_is_ignored(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert _fire(monkeypatch, "edit", repo, tool_input={"content": "y = 2\n"}) == {}
     assert state.written(repo, "s1") == Counter()
 
@@ -489,13 +483,68 @@ def test_missing_tool_keeps_checks_unrecorded(repo: Path, monkeypatch: pytest.Mo
     assert "`lint`" in second["reason"]
 
 
-def test_review_request_names_what_the_reviewer_gets(
+def test_review_request_names_every_unreviewed_file_in_order(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "b.py", _lines(0, 3))
+    _write(monkeypatch, repo, "a.py", _lines(0, 4))
+    reason = _fire(monkeypatch, "stop", repo, last_assistant_message="done")["reason"]
+    assert reason.startswith(
+        f"{3 + 4} added lines have not been independently reviewed (a.py, b.py)."
+    )
+
+
+def test_the_notice_marks_each_check_that_ran(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A check whose files did not change is left out; one that is not installed is named."""
+    checks = """review_threshold = 999
+[[checks]]
+name = "ok"
+cmd = "true"
+[[checks]]
+name = "lint"
+cmd = "no-such-tool-xyz {py}"
+[[checks]]
+name = "vet"
+cmd = "false"
+suffixes = [".go"]
+"""
+    _configure(repo, checks)
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "b.py", "x = 2\n")
+    named = "Ran pytest.\nNot verified: lint, not installed"
+    reply = _fire(monkeypatch, "stop", repo, last_assistant_message=named)
+    assert reply.keys() == {"systemMessage"}
+    assert re.fullmatch(r"devgate: ok ✓ · lint – not installed \(\d+s\)", reply["systemMessage"])
+
+
+def test_a_disabled_gate_lets_a_violating_change_stop(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure(repo, "checks = []\nreview_threshold = 5\nenabled = false\n")
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "b.py", "x = 1  # as requested by the user\n" + _lines(0, 10))
+    assert _fire(monkeypatch, "stop", repo, last_assistant_message="done") == {}
+
+
+def test_the_launcher_runs_a_hook_from_its_own_path(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "b.py", _lines(0, 10))
-    reason = _fire(monkeypatch, "stop", repo, last_assistant_message="done")["reason"]
-    assert "the evidence" in reason and "never your own summary" in reason
+    event = {"session_id": "s1", "cwd": str(repo), "last_assistant_message": "done"}
+    run = subprocess.run(
+        [sys.executable, "-I", str(LAUNCHER), "stop"],
+        cwd=repo,
+        input=json.dumps(event),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 0
+    reply = json.loads(run.stdout)
+    assert reply["decision"] == "block"
+    assert reply["reason"].startswith("10 added lines have not been independently reviewed (b.py).")
 
 
 def test_check_output_never_echoes_a_secret(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -656,9 +705,7 @@ def _tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **scripts: str) -> N
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for tool, body in scripts.items():
-        fake = bin_dir / tool
-        fake.write_text(f"#!/bin/sh\n{body}\n")
-        fake.chmod(0o755)
+        executable(bin_dir / tool, body)
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
 
 

@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from devgate_builders import file_diff
 
 from devgate.diff import FileDiff
 from devgate.suppressions import unexplained
@@ -10,12 +11,8 @@ from devgate.suppressions import unexplained
 PACKAGE = Path(__file__).resolve().parents[1]
 
 
-def _file(path: str, *lines: str) -> FileDiff:
-    return FileDiff(path, tuple(enumerate(lines, start=1)), 0, True)
-
-
 def _flagged(*lines: str, path: str = "a.py") -> list[int]:
-    return [finding.line for finding in unexplained((_file(path, *lines),))]
+    return [finding.line for finding in unexplained((file_diff(path, *lines),))]
 
 
 @pytest.mark.parametrize(
@@ -117,30 +114,43 @@ def test_imperative_skip_needs_a_message(line: str, blocks: bool) -> None:
     assert _flagged(line, path="tests/test_a.py") == ([1] if blocks else [])
 
 
-def test_wrapped_mark_is_judged_whole() -> None:
-    assert _flagged("@pytest.mark.skip(", '    reason="slow",', ")") == []
-    assert _flagged("x = 1", "@pytest.mark.xfail(", "    strict=True,", ")") == [2]
-    assert _flagged("@pytest.mark.skip(", '    reason="a)b",', ")") == []
-    assert _flagged("@pytest.mark.skip(", '    reason="slow",') == []
+@pytest.mark.parametrize(
+    ("lines", "flagged"),
+    [
+        (("@pytest.mark.skip(", '    reason="slow",', ")"), []),
+        (("x = 1", "@pytest.mark.xfail(", "    strict=True,", ")"), [2]),
+        (("@pytest.mark.skip(", '    reason="a)b",', ")"), []),
+        (("@pytest.mark.skip(", '    reason="slow",'), []),
+    ],
+)
+def test_wrapped_mark_is_judged_whole(lines: tuple[str, ...], flagged: list[int]) -> None:
+    assert _flagged(*lines) == flagged
 
 
-def test_wrapped_mark_is_read_for_at_most_twenty_lines() -> None:
-    filler = ["    1,"] * 20
-    assert _flagged("@pytest.mark.skip(", *filler[:18], '    reason="slow",', ")") == []
-    assert _flagged("@pytest.mark.skip(", *filler, '    reason="slow",', ")") == [1]
+@pytest.mark.parametrize(("fillers", "flagged"), [(18, []), (20, [1])])
+def test_wrapped_mark_is_read_for_at_most_twenty_lines(fillers: int, flagged: list[int]) -> None:
+    filler = ["    1,"] * fillers
+    assert _flagged("@pytest.mark.skip(", *filler, '    reason="slow",', ")") == flagged
 
 
-def test_markers_in_strings_and_docstrings_are_ignored() -> None:
-    lines = (
-        's = "x  # noqa"',
-        "t = '@pytest.mark.skip'",
-        'u = "a\\\\" + "# noqa"',
-        'DOC = """',
-        "x = f()  # type: ignore",
-        '"""',
-    )
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ('s = "x  # noqa"',),
+        ("t = '@pytest.mark.skip'",),
+        ('u = "a\\\\" + "# noqa"',),
+        ('DOC = """', "x = f()  # type: ignore", '"""'),
+    ],
+)
+def test_markers_in_strings_and_docstrings_are_ignored(lines: tuple[str, ...]) -> None:
     assert _flagged(*lines) == []
+
+
+def test_a_marker_after_a_closed_string_is_flagged() -> None:
     assert _flagged('x = """a"""  # noqa') == [1]
+
+
+def test_an_unterminated_quote_ends_with_its_line() -> None:
     assert _flagged("s = 'unterminated", "import y  # noqa") == [2]
 
 
@@ -149,21 +159,29 @@ def test_a_string_open_at_a_hunk_end_does_not_hide_the_next_hunk() -> None:
     assert [finding.line for finding in unexplained((file,))] == [5]
 
 
-def test_finding_names_the_form_and_location() -> None:
-    (finding,) = unexplained((_file("a.py", "x = 1", "y = 2", "import z  # noqa"),))
-    assert str(finding) == "a.py:3: noqa needs the rule code and a reason on the same line"
-    (mark,) = unexplained((_file("t.py", "@pytest.mark.skip"),))
-    assert str(mark) == "t.py:1: pytest.mark.skip needs a reason"
+@pytest.mark.parametrize(
+    ("file", "message"),
+    [
+        (
+            file_diff("a.py", "x = 1", "y = 2", "import z  # noqa"),
+            "a.py:3: noqa needs the rule code and a reason on the same line",
+        ),
+        (file_diff("t.py", "@pytest.mark.skip"), "t.py:1: pytest.mark.skip needs a reason"),
+    ],
+)
+def test_finding_names_the_form_and_location(file: FileDiff, message: str) -> None:
+    (finding,) = unexplained((file,))
+    assert str(finding) == message
 
 
 def test_devgate_package_has_no_unexplained_suppressions() -> None:
     files = tuple(
-        _file(str(path), *path.read_text().splitlines()) for path in PACKAGE.rglob("*.py")
+        file_diff(str(path), *path.read_text().splitlines()) for path in PACKAGE.rglob("*.py")
     )
     assert files
     assert unexplained(files) == []
 
 
-def test_suppressions_only_checked_in_python() -> None:
-    for path in ("x.js", "x.md", "x.sh"):
-        assert _flagged("x = 1  # noqa", path=path) == []
+@pytest.mark.parametrize("path", ["x.js", "x.md", "x.sh"])
+def test_suppressions_only_checked_in_python(path: str) -> None:
+    assert _flagged("x = 1  # noqa", path=path) == []
