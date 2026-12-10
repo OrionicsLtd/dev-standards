@@ -1,6 +1,7 @@
 """Read the working tree: the length of changed files and the modules each package holds."""
 
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 
 from . import style
@@ -8,12 +9,12 @@ from .config import Config
 from .diff import FileDiff, git
 
 
-def lengths(root: Path, files: tuple[FileDiff, ...]) -> dict[str, int]:
-    """Count the lines of each of these files that can be read as text."""
+def lengths(root: Path, paths: Iterable[str]) -> dict[str, int]:
+    """Count the lines of each of these files that exist and can be read as text."""
     counts = {}
-    for file in files:
+    for path in paths:
         try:
-            counts[file.path] = len((root / file.path).read_text().splitlines())
+            counts[path] = len((root / path).read_text().splitlines())
         except (OSError, UnicodeDecodeError):
             continue
     return counts

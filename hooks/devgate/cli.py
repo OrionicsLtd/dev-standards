@@ -39,14 +39,13 @@ def _session_start(root: Path, event: dict) -> dict:
 
 def _current_backlog(root: Path, max_lines: int) -> list[tuple[str, dict]]:
     """The backlog less files that were split or removed since, with their current lengths."""
-    entries: dict[str, dict] = {}
-    for path, entry in state.backlog(root).items():
-        try:
-            lines = len((root / path).read_text().splitlines())
-        except (OSError, UnicodeDecodeError):
-            continue
-        if lines > max_lines:
-            entries[path] = {**entry, "lines": lines}
+    backlog = state.backlog(root)
+    current = worktree.lengths(root, backlog)
+    entries = {
+        path: {**backlog[path], "lines": lines}
+        for path, lines in current.items()
+        if lines > max_lines
+    }
     state.save_backlog(root, entries)
     return sorted(entries.items(), key=lambda kv: -kv[1]["lines"])
 
@@ -111,7 +110,7 @@ def _gather(
         results = tuple(checks.run_all(settings.checks, root, changed, settings.timeout))
     return gate.Facts(
         results=results,
-        lengths=worktree.lengths(root, scope.touched),
+        lengths=worktree.lengths(root, (file.path for file in scope.touched)),
         modules=worktree.module_counts(root, scope.created, settings),
         reviewed=state.reviewed(root),
     )

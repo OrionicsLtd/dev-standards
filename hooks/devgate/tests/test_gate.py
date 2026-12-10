@@ -337,6 +337,12 @@ def test_growing_oversized_files_go_on_a_backlog_not_into_the_block(
     assert _fire(monkeypatch, "session-start", repo, session_id="s3") == {}
 
 
+def test_a_deleted_file_leaves_the_backlog(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    state.note_oversized(repo, {"gone.py": 450}, "2026-01-05")
+    assert _fire(monkeypatch, "session-start", repo) == {}
+    assert state.backlog(repo) == {}
+
+
 def test_markdown_does_not_count_toward_review(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "notes.md", "".join(f"line {i}\n" for i in range(50)))
