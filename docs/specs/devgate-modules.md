@@ -2,7 +2,7 @@
 status: built
 description: devgate's limit on code modules per package — which new modules count as the session's, and when a crowded package blocks the end of a turn.
 code: [hooks/devgate/gate.py, hooks/devgate/style.py, hooks/devgate/worktree.py]
-verified: 1302de5
+verified: d25074b
 ---
 
 # devgate module limit
