@@ -15,6 +15,7 @@ CACHE = Path.home() / ".cache" / "security-advisories"
 TTL_SECONDS = 6 * 3600
 TIMEOUT_SECONDS = 30
 EPSS_BATCH = 100
+CACHE_KEY_CHARS = 24
 
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 EPSS_URL = "https://api.first.org/data/v1/epss?cve="
@@ -28,7 +29,7 @@ class FeedError(Exception):
 
 def fetch(url: str) -> Any:
     """Return a URL's JSON, served from the disk cache while it is fresh."""
-    cached = CACHE / (hashlib.sha256(url.encode()).hexdigest()[:24] + ".json")
+    cached = CACHE / (hashlib.sha256(url.encode()).hexdigest()[:CACHE_KEY_CHARS] + ".json")
     if cached.exists() and time.time() - cached.stat().st_mtime < TTL_SECONDS:
         return json.loads(cached.read_text())
     request = urllib.request.Request(url, headers={"User-Agent": "security-advisories-skill"})

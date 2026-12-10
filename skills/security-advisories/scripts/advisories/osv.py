@@ -11,6 +11,7 @@ from .versions import key, newer
 # osv-scanner exits 1 when it found vulnerabilities and 128 when there was nothing to scan.
 SCANNER_OK = {0, 1}
 NOTHING_TO_SCAN = 128
+STDERR_TAIL_CHARS = 500
 
 
 @dataclass(frozen=True)
@@ -58,7 +59,8 @@ def scan(path: Path) -> dict[str, Any]:
     if done.returncode == NOTHING_TO_SCAN:
         return {"results": []}
     if done.returncode not in SCANNER_OK:
-        raise RuntimeError(f"osv-scanner failed ({done.returncode}): {done.stderr.strip()[-500:]}")
+        tail = done.stderr.strip()[-STDERR_TAIL_CHARS:]
+        raise RuntimeError(f"osv-scanner failed ({done.returncode}): {tail}")
     return json.loads(done.stdout)
 
 

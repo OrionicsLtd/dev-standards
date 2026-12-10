@@ -18,6 +18,7 @@ BANNER = re.compile(r"^\s*[-=*#~]{4,}")
 DENSITY_MIN_LINES = 20
 DENSITY_LIMIT = 0.3
 HIDDEN = "comment wording (not shown: the line holds a possible secret)"
+QUOTED_CHARS = 60
 
 
 def _comment(text: str, marker: str) -> str | None:
@@ -61,7 +62,8 @@ def banned(files: tuple[FileDiff, ...], config: Config) -> list[Finding]:
             if is_comment and BANNER.match(subject):
                 findings.append(Finding(file.path, line_no, "section-banner comment"))
             elif any(pattern.search(subject) for pattern in patterns):
-                shown = HIDDEN if leaks.kinds(subject) else f"comment wording `{subject[:60]}`"
+                quoted = f"comment wording `{subject[:QUOTED_CHARS]}`"
+                shown = HIDDEN if leaks.kinds(subject) else quoted
                 findings.append(Finding(file.path, line_no, shown))
     return findings
 
