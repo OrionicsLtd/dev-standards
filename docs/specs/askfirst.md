@@ -513,8 +513,7 @@ R7 unwraps `rtk` whichever of the two texts askfirst sees.
 - `hooks/askfirst/` (the modules under Interface, and `tests/`), and
   `hooks/run_askfirst.py`.
 - `hooks/hooks.json` and `settings.example.json`: the `PreToolUse` entry (R15).
-- `pyproject.toml` at the root and `hooks/pyproject.toml`: `askfirst/tests` in
-  `testpaths`.
+- `pyproject.toml` at the root: `hooks/askfirst/tests` in `testpaths`.
 - `README.md`: "What's inside", which counts askfirst among the sets of hooks,
   with an askfirst bullet.
 - `docs/install.md`: each sentence that names the hooks needing the `hooks`

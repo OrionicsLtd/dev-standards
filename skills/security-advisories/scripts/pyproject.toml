@@ -9,8 +9,3 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "N"]
-
-[tool.pytest.ini_options]
-pythonpath = ["."]
-testpaths = ["advisories/tests"]
-addopts = "-p no:cacheprovider"
