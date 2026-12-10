@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from askfirst.allow import Allowance, parse
+from askfirst.allow import Allowance, Settings, parse
 from askfirst.rules import reasons
 
 SECRET = "touches a likely secret file"
@@ -27,14 +27,14 @@ def test_settings_parse() -> None:
         '["/abs".askfirst]\nallowed_secrets = ["x.pem"]\n'
         '["/d".devgate]\nenabled = false\n'
     )
-    assert parse(text, "/h") == {"/h/r/.env", "/h/r/b/.env.local", "/abs/x.pem"}
+    assert parse(text, "/h").files == {"/h/r/.env", "/h/r/b/.env.local", "/abs/x.pem"}
 
 
 @pytest.mark.parametrize(
     "text", ["", '["/d".devgate]\nenabled = false\n', '["rel".devgate]\nenabled = false\n']
 )
 def test_settings_without_askfirst_allow_nothing(text: str) -> None:
-    assert parse(text, "/h") == frozenset()
+    assert parse(text, "/h").files == frozenset()
 
 
 @pytest.mark.parametrize(
@@ -50,6 +50,8 @@ def test_settings_without_askfirst_allow_nothing(text: str) -> None:
         '["~/r".askfirst]\nallowed_secrets = [""]\n',
         '["~/r".askfirst]\nallowed_secrets = ".env"\n',
         '["~/r".askfirst]\nallowed_secrets = [1]\n',
+        '["/r".askfirst]\nenabled = "no"\n',
+        '["/r".askfirst]\nenabled = 1\n',
     ],
 )
 def test_bad_settings_are_rejected(text: str) -> None:
@@ -180,3 +182,48 @@ def test_globs_that_expand_in_claude_ask(cwd: str, command: str) -> None:
 )
 def test_globs_elsewhere_pass(command: str) -> None:
     assert reasons("Bash", {"command": command}, Allowance(home="/h", cwd="/r")) == ()
+
+
+def test_settings_parse_switches() -> None:
+    text = (
+        '["~/r".askfirst]\nenabled = false\n'
+        '["/s".askfirst]\nenabled = true\nallowed_secrets = [".env"]\n'
+    )
+    settings = parse(text, "/h")
+    assert settings.switches == {"/h/r": False, "/s": True}
+    assert settings.files == {"/s/.env"}
+
+
+@pytest.mark.parametrize("first", ["~/r", "/h/r"])
+@pytest.mark.parametrize("first_value", ["false", "true"])
+def test_colliding_switch_keys_keep_askfirst_on(first: str, first_value: str) -> None:
+    second = "/h/r" if first == "~/r" else "~/r"
+    second_value = "true" if first_value == "false" else "false"
+    text = (
+        f'["{first}".askfirst]\nenabled = {first_value}\n'
+        f'["{second}".askfirst]\nenabled = {second_value}\n'
+    )
+    assert parse(text, "/h").switches == {"/h/r": True}
+
+
+@pytest.mark.parametrize("switches", [{"/a": False, "/b": True}, {"/b": True, "/a": False}])
+def test_switch_keys_meeting_keep_askfirst_on(switches: dict[str, bool]) -> None:
+    assert Settings(switches=switches).resolved(lambda key: "/r").enabled(("/r", "/r"))
+
+
+@pytest.mark.parametrize(
+    ("switches", "roots", "enabled"),
+    [
+        ({"/m": False, "/w": True}, ("/m", "/m"), False),
+        ({"/m": False, "/w": True}, ("/m", "/w"), True),
+        ({"/m": False, "/w": True}, ("/m", "/x"), False),
+        ({"/m": False, "/w": True}, ("/x", "/x"), True),
+        ({"/m": False, "/w": True}, (), True),
+        ({"/m": False}, ("/m", "/w"), False),
+        ({"/m": True, "/w": False}, ("/m", "/w"), False),
+    ],
+)
+def test_enabled_follows_the_worktree_then_the_repo(
+    switches: dict[str, bool], roots: tuple[str, ...], enabled: bool
+) -> None:
+    assert Settings(switches=switches).enabled(roots) == enabled

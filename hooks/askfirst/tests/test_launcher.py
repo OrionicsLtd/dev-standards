@@ -125,3 +125,76 @@ def test_settings_write_asks_through_the_hook(home: Path) -> None:
     assert (
         _reason(globbed) == "askfirst: touches the dev-standards settings: ~/.claude/dev-stan*.toml"
     )
+
+
+def _git(cwd: Path, *args: str) -> None:
+    identity = ("-c", "user.email=t@example.com", "-c", "user.name=t")
+    subprocess.run(["git", *identity, *args], cwd=cwd, check=True, capture_output=True)
+
+
+def _repo(path: Path) -> Path:
+    path.mkdir(parents=True)
+    _git(path, "init", "-q")
+    _git(path, "commit", "-q", "--allow-empty", "-m", "init")
+    return path
+
+
+def _switch(home: Path, *tables: tuple[Path, bool]) -> None:
+    (home / ".claude").mkdir(exist_ok=True)
+    text = "".join(f'["{repo}".askfirst]\nenabled = {str(on).lower()}\n' for repo, on in tables)
+    (home / SETTINGS).write_text(text)
+
+
+def test_switched_off_repo_asks_only_for_the_settings(home: Path) -> None:
+    repo = _repo(home / "r")
+    (repo / "sub").mkdir()
+    _switch(home, (repo, False))
+    for command in ("rm -rf build", "git push", "cat .env", "cd ~/other && rm -rf x"):
+        assert _run(_event("Bash", repo / "sub", command=command)).stdout == ""
+    guarded = _run(_event("Bash", repo, command="echo x >> ~/.claude/dev-standards.toml"))
+    assert _reason(guarded) == (
+        "askfirst: touches the dev-standards settings: ~/.claude/dev-standards.toml"
+    )
+    unchecked = _run(_event("Bash", repo, command='echo "unterminated'))
+    assert _reason(unchecked).startswith(UNCHECKED)
+
+
+def test_switch_keyed_through_a_symlink(home: Path) -> None:
+    repo = _repo(home / "r")
+    (home / "link").symlink_to(repo)
+    _switch(home, (home / "link", False))
+    assert _run(_event("Bash", repo, command="rm -rf build")).stdout == ""
+
+
+def test_switched_off_repo_covers_its_worktrees(home: Path) -> None:
+    repo = _repo(home / "r")
+    worktree = home / "wt"
+    _git(repo, "worktree", "add", "-q", str(worktree))
+    _switch(home, (repo, False))
+    assert _run(_event("Bash", worktree, command="rm -rf build")).stdout == ""
+    _switch(home, (repo, False), (worktree, True))
+    assert "deletes files" in _reason(_run(_event("Bash", worktree, command="rm -rf build")))
+
+
+def test_askfirst_stays_on_outside_the_repo(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _repo(home / "r")
+    other = _repo(home / "other")
+    nested = _repo(repo / "nested")
+    plain = home / "plain"
+    plain.mkdir()
+    _switch(home, (repo, False))
+    for cwd in (other, nested, plain, home / "missing", None):
+        assert "deletes files" in _reason(_run(_event("Bash", cwd, command="rm -rf build")))
+    monkeypatch.setenv("PATH", "")
+    assert "deletes files" in _reason(_run(_event("Bash", repo, command="rm -rf build")))
+
+
+def test_bad_switch_keeps_askfirst_on(home: Path) -> None:
+    repo = _repo(home / "r")
+    (home / ".claude").mkdir()
+    (home / SETTINGS).write_text(f'["{repo}".askfirst]\nenabled = "no"\n')
+    reason = _reason(_run(_event("Bash", repo, command="rm -rf build")))
+    assert reason == (
+        "askfirst: deletes files: rm -rf build; "
+        "could not read ~/.claude/dev-standards.toml (ValueError)"
+    )

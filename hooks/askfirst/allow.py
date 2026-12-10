@@ -1,10 +1,11 @@
-"""Secret files the user lets through, read from the settings file shared with devgate."""
+"""What the settings file shared with devgate changes for askfirst: secret files it lets
+through, and repos where it is switched off."""
 
 import posixpath
 import re
 import tomllib
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 
@@ -18,6 +19,7 @@ SETTINGS_CONTROL = "file.toml"
 CLAUDE_DIR = ".claude"
 SECTION = "askfirst"
 KEY = "allowed_secrets"
+SWITCH = "enabled"
 DIRECTORY_COMMANDS = frozenset({"cd", "pushd", "popd"})
 DIRECTORY_OPTIONS = frozenset({"--chdir", "--directory", "-execdir", "-okdir"})
 DIRECTORY_PREFIXES = ("--chdir=", "--directory=", "-C")
@@ -79,32 +81,63 @@ class Allowance:
 NOTHING = Allowance()
 
 
+@dataclass(frozen=True)
+class Settings:
+    """The allowed files, and each repo's `enabled` value keyed by its absolute path. Where two
+    keys name one repo, `True` wins: a doubtful switch keeps askfirst on."""
+
+    files: frozenset[str] = frozenset()
+    switches: Mapping[str, bool] = field(default_factory=dict)
+
+    def resolved(self, resolve: Callable[[str], str]) -> "Settings":
+        """These settings with every switch key mapped through `resolve`."""
+        switches: dict[str, bool] = {}
+        for key, value in self.switches.items():
+            _merge(switches, resolve(key), value)
+        return replace(self, switches=switches)
+
+    def enabled(self, roots: Sequence[str]) -> bool:
+        """Whether askfirst is on for a call whose repo roots are `roots`, main checkout first; a
+        later root's own switch wins."""
+        found = [self.switches[root] for root in roots if root in self.switches]
+        return found[-1] if found else True
+
+
+def _merge(switches: dict[str, bool], key: str, value: bool) -> None:
+    switches[key] = switches.get(key, False) or value
+
+
 def _names_claude(word: str) -> bool:
     """Whether `word`, or the value after its first `=`, is a path ending in a `.claude` dir."""
     path = word.partition("=")[2] or word
     return fnmatchcase(CLAUDE_DIR, PurePosixPath(path).name.lower())
 
 
-def parse(text: str, home: str) -> frozenset[str]:
-    """The files the settings `text` allows; a ValueError when askfirst's part of it is malformed.
-    Other hooks' sub-tables are theirs to check."""
+def parse(text: str, home: str) -> Settings:
+    """The settings `text` holds; a ValueError when askfirst's part of it is malformed. Other
+    hooks' sub-tables are theirs to check."""
     files: set[str] = set()
+    switches: dict[str, bool] = {}
     for repo, table in tomllib.loads(text).items():
         if not isinstance(table, dict):
             raise ValueError(f"{repo!r} is not a table")
         if SECTION not in table:
             continue
         section = table[SECTION]
-        if not isinstance(section, dict) or set(section) - {KEY}:
-            raise ValueError(f"{repo!r}.{SECTION} may hold only {KEY}")
+        if not isinstance(section, dict) or set(section) - {KEY, SWITCH}:
+            raise ValueError(f"{repo!r}.{SECTION} may hold only {KEY} and {SWITCH}")
         root = _resolve(repo, home, None)
         if root is None:
             raise ValueError(f"{repo!r} is not an absolute or ~/ path")
+        if SWITCH in section:
+            if not isinstance(section[SWITCH], bool):
+                raise ValueError(f"{repo!r}.{SECTION}.{SWITCH} must be true or false")
+            _merge(switches, root, section[SWITCH])
         entries = section.get(KEY, [])
         if not isinstance(entries, list) or not all(_relative(entry) for entry in entries):
             raise ValueError(f"{repo!r}.{SECTION}.{KEY} must list paths relative to the repo")
         files.update(posixpath.normpath(posixpath.join(root, entry)) for entry in entries)
-    return frozenset(files)
+    return Settings(frozenset(files), switches)
 
 
 def _relative(entry: object) -> bool:

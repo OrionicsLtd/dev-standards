@@ -81,7 +81,7 @@ follow `coding-standards` and `testing`. Each layer is enforced differently:
 | --- | --- | --- |
 | Skills | Load when a task matches and guide how Claude works. | Yes, which is why the other two layers exist. |
 | Reviewer agents | Read the spec or diff without the session's context, so they don't share its assumptions. | `spec-writing` calls `spec-reviewer`; devgate requires `diff-reviewer` once 200 lines of code are unreviewed. |
-| Hooks | devgate runs the repo's checks and rules when Claude tries to end a turn. The context hooks guard large file reads. askfirst makes Claude ask before a call that could do damage. | Not silently. After three blocks in a row devgate lets the turn end and lists what is still open, and a repo can turn it off (see below). askfirst has no switch short of disabling the plugin. |
+| Hooks | devgate runs the repo's checks and rules when Claude tries to end a turn. The context hooks guard large file reads. askfirst makes Claude ask before a call that could do damage. | Not silently. After three blocks in a row devgate lets the turn end and lists what is still open, and a repo can turn either devgate or askfirst off (see below). |
 
 ## Install
 
@@ -164,8 +164,20 @@ The file is yours, not the repo's, so a cloned repo can't switch anything off.
 setting. To turn off the whole plugin, run
 `claude plugin disable dev-standards@orionics`.
 
-askfirst has no switch short of disabling the plugin. The one thing it lets you
-change is which secret files it lets through, listed by exact path for each repo:
+askfirst turns off for one repo the same way:
+
+```toml
+["~/Documents/Repos/scratch".askfirst]
+enabled = false
+```
+
+The repo is the one the session works in, anywhere in its working tree or a
+linked worktree; a nested repo or a submodule is a repo of its own. A command run
+there that reaches outside the repo passes too. Even
+then askfirst still asks before an edit of `dev-standards.toml` itself.
+
+Short of that, askfirst lets named secret files through, listed by exact path
+for each repo:
 
 ```toml
 ["~/Documents/Repos/analytics".askfirst]

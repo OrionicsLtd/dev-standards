@@ -141,6 +141,7 @@ filtered = true              # keep only failure lines that name a changed file
 
 ["~/Documents/Repos/analytics".askfirst]
 allowed_secrets = [".env"]   # askfirst lets these files through; see the README
+enabled = true               # false turns askfirst off for this repo
 ```
 
 askfirst asks before an edit tool or shell command that names this file, so
