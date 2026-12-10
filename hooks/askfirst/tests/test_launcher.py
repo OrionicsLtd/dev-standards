@@ -11,6 +11,14 @@ import pytest
 HOOKS = Path(__file__).resolve().parents[2]
 LAUNCHER = HOOKS / "run_askfirst.py"
 UNCHECKED = "askfirst: could not check this call ("
+SETTINGS = Path(".claude/dev-standards.toml")
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A temp HOME, so the user's own settings never reach a test."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    return tmp_path
 
 
 def _run(stdin: str, launcher: Path = LAUNCHER) -> subprocess.CompletedProcess[str]:
@@ -23,8 +31,15 @@ def _run(stdin: str, launcher: Path = LAUNCHER) -> subprocess.CompletedProcess[s
     )
 
 
-def _event(tool: str, **tool_input: str) -> str:
-    return json.dumps({"tool_name": tool, "tool_input": tool_input})
+def _event(tool: str, cwd: Path | None = None, **tool_input: str) -> str:
+    event: dict[str, object] = {"tool_name": tool, "tool_input": tool_input}
+    if cwd is not None:
+        event["cwd"] = str(cwd)
+    return json.dumps(event)
+
+
+def _reason(done: subprocess.CompletedProcess[str]) -> str:
+    return json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
 
 
 def _ask(reason: str) -> dict[str, dict[str, str]]:
@@ -81,3 +96,32 @@ def test_subagent_is_asked_too() -> None:
     main = _run(_event("Bash", command="git push"))
     event = json.loads(_event("Bash", command="git push")) | {"agent_id": "a1"}
     assert _run(json.dumps(event)).stdout == main.stdout
+
+
+def test_settings_allow_a_secret_through_the_hook(home: Path) -> None:
+    (home / SETTINGS).parent.mkdir()
+    (home / SETTINGS).write_text('["~/r".askfirst]\nallowed_secrets = [".env"]\n')
+    assert _run(_event("Bash", home / "r", command="cat .env")).stdout == ""
+    elsewhere = _run(_event("Bash", home / "s", command="cat .env"))
+    assert _reason(elsewhere) == "askfirst: touches a likely secret file: .env"
+
+
+def test_unreadable_settings_are_named(home: Path) -> None:
+    (home / SETTINGS).parent.mkdir()
+    (home / SETTINGS).write_text('["/r".askfirst')
+    done = _run(_event("Bash", home, command="cat .env"))
+    assert _reason(done) == (
+        "askfirst: touches a likely secret file: .env; "
+        "could not read ~/.claude/dev-standards.toml (TOMLDecodeError)"
+    )
+    assert _run(_event("Bash", home, command="git status")).stdout == ""
+
+
+def test_settings_write_asks_through_the_hook(home: Path) -> None:
+    path = home / SETTINGS
+    done = _run(_event("Write", file_path=str(path), content="x"))
+    assert _reason(done) == f"askfirst: touches the dev-standards settings: {path}"
+    globbed = _run(_event("Bash", command="echo x > ~/.claude/dev-stan*.toml"))
+    assert (
+        _reason(globbed) == "askfirst: touches the dev-standards settings: ~/.claude/dev-stan*.toml"
+    )
