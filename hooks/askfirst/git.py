@@ -52,6 +52,20 @@ TAG_LISTING = frozenset(
     }
 )
 TAG_LINES = re.compile(r"-n[0-9]+")
+# These only shape a listing, but given a tag name git creates the tag, so they list only alone.
+TAG_DISPLAY = frozenset(
+    {
+        "--sort",
+        "--format",
+        "--column",
+        "--no-column",
+        "--color",
+        "--no-color",
+        "-i",
+        "--ignore-case",
+        "--omit-empty",
+    }
+)
 CONFIG_WRITE_OPTIONS = frozenset(
     {
         "--unset",
@@ -115,7 +129,8 @@ def _tag(rest: Sequence[str]) -> bool:
     listing = any(
         word.partition("=")[0] in TAG_LISTING or TAG_LINES.fullmatch(word) for word in rest
     )
-    return bool(rest) and not listing
+    display_only = all(word.partition("=")[0] in TAG_DISPLAY for word in rest)
+    return not (listing or display_only)
 
 
 def _config(rest: Sequence[str]) -> bool:

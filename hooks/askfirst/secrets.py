@@ -8,7 +8,7 @@ ENV_TEMPLATES = frozenset({".env.example", ".env.sample", ".env.template", ".env
 KEY_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 SSH_KEYS = ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
 NAMED = frozenset({".netrc", ".pgpass"})
-# A glob asks when it could match one of these, unless it also matches CONTROL.
+# A glob asks when it could match one of these, unless it also matches a control.
 PROBES = (
     ".env",
     ".env.local",
@@ -20,7 +20,8 @@ PROBES = (
     "credentials.json",
     *NAMED,
 )
-CONTROL = "file.txt"
+# A glob that matches ordinary files of a generic type is not aimed at secrets.
+CONTROLS = ("file.txt", "file.json")
 GLOB_CHARS = re.compile(r"[*?\[]")
 GLOB_PARTS = re.compile(r"\[[^\]]*\]|[*?]")
 LETTER = re.compile(r"[a-z]")
@@ -32,7 +33,7 @@ def is_secret(path: str) -> bool:
     base = PurePosixPath(path).name.lower()
     return any(
         _secret_glob(name) if GLOB_CHARS.search(name) else _secret_name(name)
-        for name in _expand_braces(base)
+        for name in expand_braces(base)
     )
 
 
@@ -49,12 +50,14 @@ def _secret_name(name: str) -> bool:
 
 
 def _secret_glob(pattern: str) -> bool:
-    if not LETTER.search(GLOB_PARTS.sub("", pattern)) or fnmatchcase(CONTROL, pattern):
+    if not LETTER.search(GLOB_PARTS.sub("", pattern)) or any(
+        fnmatchcase(control, pattern) for control in CONTROLS
+    ):
         return False
     return any(fnmatchcase(probe, pattern) for probe in PROBES)
 
 
-def _expand_braces(name: str) -> tuple[str, ...]:
+def expand_braces(name: str) -> tuple[str, ...]:
     """One level of `{a,b}` expansion, which the shell does before globbing."""
     match = BRACE.search(name)
     if match is None:

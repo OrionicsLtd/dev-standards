@@ -28,6 +28,8 @@ from askfirst.secrets import is_secret
         "*.pem",
         "secrets/*.key",
         "*.{pem,key}",
+        "cred*.json",
+        "credentials*.json",
     ],
 )
 def test_secret_paths(path: str) -> None:
@@ -51,6 +53,9 @@ def test_secret_paths(path: str) -> None:
         "env.py",
         "keys.py",
         "credentials.yaml",
+        "*.json",
+        "data/*/*.json",
+        "*.{json,yaml}",
         "",
     ],
 )
