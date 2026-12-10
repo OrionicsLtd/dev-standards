@@ -1,6 +1,10 @@
-# Routing evals and repository lint
+---
+status: built
+description: The routing eval over the skill descriptions and the lint of the skill, agent, hook and plugin files, run offline as part of the repository's test suite.
+code: [tests/tfidf.py, tests/evalcases.py, tests/repo_files.py, tests/test_repository.py, tests/test_lint.py, tests/test_evalcases.py, tests/test_tfidf.py]
+---
 
-Status: built
+# Routing evals and repository lint
 
 ## Goal
 
