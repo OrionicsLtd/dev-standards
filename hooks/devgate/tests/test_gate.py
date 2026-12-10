@@ -568,19 +568,87 @@ def test_modules_at_the_repository_root_form_a_package(
     assert "cli.py:1: ./ now holds 3 modules (limit 2)" in reply["reason"]
 
 
-def test_an_already_crowded_package_goes_to_the_reviewer_not_into_the_block(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _configure(repo, "checks = []\nreview_threshold = 5\nmax_modules = 3\n")
+def test_an_already_crowded_package_blocks(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _configure(repo, "checks = []\nreview_threshold = 999\nmax_modules = 3\n")
     _package(repo, "pkg", 5)
     _fire(monkeypatch, "session-start", repo)
-    _write(monkeypatch, repo, "pkg/m9.py", _lines(0, 10))
+    _write(monkeypatch, repo, "pkg/m5.py", "x = 2\n")
     reply = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
-    assert "diff-reviewer" in reply["reason"]
-    assert "pkg/ (6 modules, +1)" in reply["reason"]
-    _report(monkeypatch, repo)
-    done = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
-    assert "decision" not in done and "pkg/ (6 modules, +1)" in done["systemMessage"]
+    assert "pkg/m5.py:1: pkg/ now holds 6 modules (limit 3)" in reply["reason"]
+    assert "crowded packages" not in json.dumps(reply)
+
+
+def test_a_grown_package_blocks_again_on_a_later_turn(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure(repo, "checks = []\nreview_threshold = 999\nmax_modules = 3\n")
+    _package(repo, "pkg", 5)
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "pkg/m5.py", "x = 2\n")
+    _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
+    _write(monkeypatch, repo, "y.py", "y = 1\n")
+    again = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
+    assert "pkg/ now holds 6 modules" in again["reason"]
+
+
+def test_an_adopted_session_records_module_counts(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _package(repo, "pkg", 2)
+    _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
+    session = state.load_session(repo, "s1")
+    assert session is not None and session.modules == {"pkg": 2, "": 1}
+
+
+def test_a_module_written_by_the_shell_crowds_its_package(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure(repo, "checks = []\nreview_threshold = 999\nmax_modules = 3\n")
+    _package(repo, "pkg", 3)
+    _fire(monkeypatch, "session-start", repo)
+    (repo / "pkg/m3.py").write_text("x = 2\n")
+    _write(monkeypatch, repo, "x.py", "x = 1\n")
+    reply = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
+    assert "pkg/m3.py:1: pkg/ now holds 4 modules (limit 3)" in reply["reason"]
+
+
+def test_untracked_module_at_session_start_does_not_count(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure(repo, "checks = []\nreview_threshold = 999\nmax_modules = 3\n")
+    _package(repo, "pkg", 2)
+    (repo / "pkg/m2.py").write_text("x = 2\n")
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "pkg/m3.py", "x = 3\n")
+    reply = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
+    assert "pkg/m3.py:1: pkg/ now holds 4 modules (limit 3)" in reply["reason"]
+
+
+def test_renaming_in_a_crowded_package_passes(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _configure(repo, "checks = []\nreview_threshold = 999\nmax_modules = 3\n")
+    _package(repo, "pkg", 5)
+    _fire(monkeypatch, "session-start", repo)
+    subprocess.run(["git", "mv", "pkg/m0.py", "pkg/n0.py"], cwd=repo, check=True)
+    _write(monkeypatch, repo, "x.py", "x = 1\n")
+    assert _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT) == {}
+
+
+def test_shell_written_lines_are_not_judged_for_wording(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure(repo, "checks = []\nreview_threshold = 999\n")
+    _fire(monkeypatch, "session-start", repo)
+    (repo / "pkg2").mkdir()
+    (repo / "pkg2/b.py").write_text("y = 2  # as requested by the user\n")
+    _write(monkeypatch, repo, "a.py", "x = 1\n")
+    assert _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT) == {}
+
+
+def test_session_start_records_module_counts(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _package(repo, "pkg", 2)
+    _fire(monkeypatch, "session-start", repo)
+    session = state.load_session(repo, "s1")
+    assert session is not None and session.modules == {"pkg": 2, "": 1}
 
 
 def _tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **scripts: str) -> None:

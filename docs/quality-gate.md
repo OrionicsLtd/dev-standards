@@ -8,7 +8,7 @@ checks the work itself.
 | [`CLAUDE.md`](../CLAUDE.md) | The working agreement, which Claude loads in every session once it is copied to `~/.claude/CLAUDE.md` (a plugin can't ship one). It defines what "done" means, how to brief a reviewer (the request, the spec and the evidence, never Claude's own case for the change), and when to suggest commits (once `diff-reviewer` passes, as the reviewer split them, never while work is in progress). It also sets the rules for comments and module size, and fixes the report format, which names the sibling paths ruled out and the problems left alone and ends with a `Not verified:` line. |
 | [`agents/diff-reviewer.md`](../agents/diff-reviewer.md) | A read-only agent that reviews the uncommitted diff against the user's request and any spec, without seeing the session's context, and proposes how to split the change into commits. It runs on Haiku at high effort, which keeps reviews cheap. |
 | [`agents/spec-reviewer.md`](../agents/spec-reviewer.md) | A read-only agent that reviews a spec against the request and the code it will change, before anything is built. It runs on Sonnet, because design gaps were where Haiku's reviews were weakest. |
-| [`hooks/devgate`](../hooks/devgate) | A `Stop` hook that holds a turn open while the repository's own checks fail. It also blocks comments written in planning or conversation wording, lint and test suppressions that don't say why, possible secrets, non-test files pushed past 400 lines, new modules that push a package past 15, large changes that haven't been through `diff-reviewer`, and reports that lack their `Not verified:` line. |
+| [`hooks/devgate`](../hooks/devgate) | A `Stop` hook that holds a turn open while the repository's own checks fail. It also blocks comments written in planning or conversation wording, lint and test suppressions that don't say why, possible secrets, non-test files pushed past 400 lines, new modules that leave a package over 15 and larger than when the session started, large changes that haven't been through `diff-reviewer`, and reports that lack their `Not verified:` line. |
 | [`hooks/context`](../hooks/context) | Two hooks that keep the context window in check. Past 300k tokens, a `UserPromptSubmit` hook tells Claude to propose a new session, with a written handoff, when a request starts a new task. A `PreToolUse` hook on `Read` refuses a whole read of a text file over 400 lines and points Claude at a search and a sliced read instead; a read with an explicit `offset` or `limit` passes, as do subagents' reads and reads of images, PDFs and notebooks. Both thresholds are flags in the hook command, and both hooks fail open. |
 
 ## What the reviewers check
@@ -104,11 +104,13 @@ longer. If it grows by more than `size_growth` lines (20 by default), it goes on
 split backlog in `.git/devgate/oversized.json`, which is shown at the start of
 every session until the file has been split back under the limit.
 
-A new code module that takes its package past `max_modules` (15 by default;
-`__init__` files and test files don't count) blocks, with a request to group
-related modules into a subpackage. A package that was already past the limit
-doesn't block: the review request asks `diff-reviewer` whether the new module
-belongs in a subpackage, and the end-of-turn notice names the package.
+A package over `max_modules` code modules (15 by default; `__init__` files and
+test files don't count) blocks when the session added a module to it and it holds
+more than when the session started, with a request to group related modules into
+a subpackage. That holds whether or not the package was already over the limit,
+and a module counts as the session's when it is new since the session started,
+however it was written, including through the shell. Renaming, moving or
+splitting modules out of a crowded package passes, since it doesn't grow it.
 
 ## Configuring devgate
 

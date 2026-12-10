@@ -1,8 +1,9 @@
 """Unit tests for diff parsing and the style rules."""
 
 from devgate.config import Config
-from devgate.diff import FileDiff, parse
-from devgate.style import banned, crowded, dense, growing, oversized, prose, still_crowded
+from devgate.diff import FileDiff, Snapshot, line_key, parse
+from devgate.gate import created
+from devgate.style import banned, crowded, dense, growing, oversized, prose
 
 DIFF = """\
 diff --git a/pkg/a.py b/pkg/a.py
@@ -105,24 +106,43 @@ def test_dense_names_comment_heavy_files() -> None:
     assert [note.split(":")[0] for note in dense((heavy, light), Config())] == ["h.py"]
 
 
-def test_crowded_blocks_only_a_new_module_that_takes_a_package_past_the_limit() -> None:
+def test_crowded_blocks_a_package_that_grew_past_the_limit() -> None:
     config = Config(max_modules=3)
-    files = (
-        _file("pkg/d.py", "x", new=True),
-        _file("pkg/a.py", "x"),
-        _file("pkg/tests/test_d.py", "x", new=True),
-        _file("pkg/notes.md", "x", new=True),
-        _file("big/z.py", "x", new=True),
-        _file("ok/b.py", "x", new=True),
+    files = tuple(
+        _file(path, "x", new=True) for path in ("pkg/d.py", "big/z.py", "same/y.py", "ok/b.py")
     )
-    modules = {"pkg": 4, "pkg/tests": 9, "big": 9, "ok": 3}
-    assert [str(f) for f in crowded(files, modules, config)] == [
-        "pkg/d.py:1: pkg/ now holds 4 modules (limit 3); group related modules into a subpackage"
+    modules = {"pkg": 4, "big": 9, "same": 9, "ok": 3}
+    start = {"pkg": 3, "big": 8, "same": 9, "ok": 2}
+    assert [str(f) for f in crowded(files, modules, start, config)] == [
+        "big/z.py:1: big/ now holds 9 modules (limit 3); group related modules into a subpackage",
+        "pkg/d.py:1: pkg/ now holds 4 modules (limit 3); group related modules into a subpackage",
     ]
-    assert still_crowded(files, modules, config) == ["big/ (9 modules, +1)"]
 
 
 def test_crowded_counts_every_new_module_a_change_adds_to_one_package() -> None:
     files = tuple(_file(f"m{i}.py", "x", new=True) for i in range(2))
-    assert [f.path for f in crowded(files, {"": 4}, Config(max_modules=3))] == ["m0.py"]
-    assert still_crowded(files, {"": 6}, Config(max_modules=3)) == ["./ (6 modules, +2)"]
+    found = crowded(files, {"": 6}, {"": 4}, Config(max_modules=3))
+    assert [f.path for f in found] == ["m0.py"]
+
+
+def test_crowded_without_start_counts_subtracts_the_created_modules() -> None:
+    files = (
+        _file("pkg/a.py", "x", new=True),
+        _file("pkg/b.py", "x", new=True),
+        _file("big/z.py", "x", new=True),
+    )
+    found = crowded(files, {"pkg": 5, "big": 9}, None, Config(max_modules=3))
+    assert [f.path for f in found] == ["big/z.py", "pkg/a.py"]
+
+
+def test_created_includes_new_modules_without_baseline_lines() -> None:
+    files = (
+        _file("pkg/a.py", "x = 1", new=True),
+        _file("pkg/b.py", "y = 1", new=True),
+        _file("pkg/notes.md", "n", new=True),
+        _file("pkg/tests/test_a.py", "t", new=True),
+        _file("pkg/__init__.py", "i", new=True),
+        _file("pkg/c.py", "z = 1"),
+    )
+    baseline = {line_key("pkg/b.py", "y = 1"): 1}
+    assert [f.path for f in created(Snapshot(files, ""), baseline, Config())] == ["pkg/a.py"]

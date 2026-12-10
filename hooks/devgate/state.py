@@ -24,6 +24,8 @@ class Session:
     passed: str = ""
     checked: str = ""
     blocks: int = 0
+    # Each package's module count at session start; None for state written before it was kept.
+    modules: dict[str, int] | None = None
 
 
 def directory(root: Path) -> Path:

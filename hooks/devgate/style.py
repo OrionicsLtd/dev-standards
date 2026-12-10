@@ -3,6 +3,7 @@ comment density."""
 
 import re
 from collections import Counter
+from collections.abc import Mapping
 from fnmatch import fnmatch
 
 from . import leaks
@@ -121,47 +122,30 @@ def is_module(path: str, config: Config) -> bool:
     return path.endswith(config.code_suffixes) and not exempt and not is_init
 
 
-def _crowding(
-    files: tuple[FileDiff, ...], modules: dict[str, int], config: Config
-) -> list[tuple[str, str, int, int]]:
-    """Return (package, first new module, modules, added) for every package this change added
-    modules to that now holds more than the limit."""
+def crowded(
+    created: tuple[FileDiff, ...],
+    modules: dict[str, int],
+    start: Mapping[str, int] | None,
+    config: Config,
+) -> list[Finding]:
+    """Flag packages the session added modules to that are over the limit and larger than at
+    session start. Without start counts, a package's created modules are taken as its growth."""
     added: Counter[str] = Counter()
     first: dict[str, str] = {}
-    for file in files:
-        if file.is_new and is_module(file.path, config):
-            added[package(file.path)] += 1
-            first.setdefault(package(file.path), file.path)
-    return [
-        (name, first[name], modules[name], count)
-        for name, count in sorted(added.items())
-        if modules.get(name, 0) > config.max_modules
-    ]
-
-
-def crowded(files: tuple[FileDiff, ...], modules: dict[str, int], config: Config) -> list[Finding]:
-    """Flag packages this change pushed over the module limit."""
-    return [
-        Finding(
-            path,
-            1,
-            f"{name or '.'}/ now holds {count} modules (limit {config.max_modules}); "
-            "group related modules into a subpackage",
-        )
-        for name, path, count, added in _crowding(files, modules, config)
-        if count - added <= config.max_modules
-    ]
-
-
-def still_crowded(
-    files: tuple[FileDiff, ...], modules: dict[str, int], config: Config
-) -> list[str]:
-    """Name packages already over the module limit that this change added modules to."""
-    return [
-        f"{name or '.'}/ ({count} modules, +{added})"
-        for name, _, count, added in _crowding(files, modules, config)
-        if count - added > config.max_modules
-    ]
+    for file in created:
+        added[package(file.path)] += 1
+        first.setdefault(package(file.path), file.path)
+    findings = []
+    for name, count in sorted(added.items()):
+        now = modules.get(name, 0)
+        before = now - count if start is None else start.get(name, 0)
+        if now > config.max_modules and now > before:
+            message = (
+                f"{name or '.'}/ now holds {now} modules (limit {config.max_modules}); "
+                "group related modules into a subpackage"
+            )
+            findings.append(Finding(first[name], 1, message))
+    return findings
 
 
 def dense(files: tuple[FileDiff, ...], config: Config) -> list[str]:

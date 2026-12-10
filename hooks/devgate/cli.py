@@ -21,7 +21,10 @@ def _session_start(root: Path, event: dict) -> dict:
     settings = config.load(root)
     if state.load_session(root, event["session_id"]) is None:
         baseline = _change(root, settings)
-        state.save_session(root, event["session_id"], state.Session(baseline=dict(baseline)))
+        session = state.Session(
+            baseline=dict(baseline), modules=gate.package_counts(root, settings)
+        )
+        state.save_session(root, event["session_id"], session)
     backlog = _current_backlog(root, settings.max_lines)
     if not backlog:
         return {}
@@ -103,7 +106,9 @@ def _stop(root: Path, event: dict) -> dict:
     if session is None:
         # A session the gate never saw start: adopt its current change rather than judge it.
         baseline = dict(added_lines(snap.files, settings.review_suffixes))
-        state.save_session(root, event["session_id"], state.Session(baseline, snap.fingerprint))
+        modules = gate.package_counts(root, settings)
+        adopted = state.Session(baseline, snap.fingerprint, modules=modules)
+        state.save_session(root, event["session_id"], adopted)
         return {}
     message = event.get("last_assistant_message", "")
     reviewing = state.reviewing(root, time.time(), settings.review_expiry)

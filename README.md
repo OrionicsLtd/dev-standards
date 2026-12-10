@@ -46,7 +46,7 @@ script can check:
 - **Checks before "done".** When Claude ends a turn, a hook runs the repo's checks
   (found automatically for Python, JS/TS, Go, Rust, Solidity and shell; anything
   else lists its commands in `~/.claude/dev-standards.toml`). It blocks a change that pushes a file
-  past 400 lines or a package past 15 modules, unexplained `noqa`s, secrets,
+  past 400 lines or grows a package past 15 modules, unexplained `noqa`s, secrets,
   planning notes in comments, and a report without a `Not verified:` line. 200 or
   more new lines of code or config go to a reviewer agent that sees the diff
   without the session's context.

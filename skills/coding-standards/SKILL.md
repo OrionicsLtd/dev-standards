@@ -56,9 +56,9 @@ Don't introduce new tools — find what the repo already uses and use it:
   (`<pkg>/<theme>/thing.py`), not as yet another file at the package root.
   Adding the ~5th flat script to a directory is the signal to group the existing
   ones into subpackages first; a shared filename prefix (`grid_*.py`) is a
-  subpackage waiting to be made. devgate blocks a new module that takes a package
-  past 15 code modules, and asks the reviewer about one added to a package already
-  past it.
+  subpackage waiting to be made. devgate blocks a turn that leaves a package over 15
+  code modules and larger than when the session started, however the new module
+  was written.
 - **One concept per module, one theme per subpackage.** Name each for what it
   holds — `parsers.py`, not `utils_and_helpers.py`; `billing/`, not `misc/`.
   `utils`/`helpers`/`common`/`shared`/`misc` at either level is where cohesion
