@@ -7,18 +7,12 @@ import pytest
 from askfirst.allow import Allowance, Settings, parse
 from askfirst.rules import reasons
 
-SECRET = "touches a likely secret file"
-SETTINGS = "touches the dev-standards settings"
-DELETES = "deletes files"
+from .commands import DELETES, SECRET, SETTINGS, labels
 
 ALLOWED = frozenset({"/r/.env", "/r/sub/.env.local", "/h/a/.env"})
 IN_REPO = Allowance(ALLOWED, home="/h", cwd="/r")
 ELSEWHERE = Allowance(ALLOWED, home="/h", cwd="/x")
 NO_CWD = Allowance(ALLOWED, home="/h")
-
-
-def _labels(found: tuple[str, ...]) -> set[str]:
-    return {reason.split(": ", 1)[0] for reason in found}
 
 
 def test_settings_parse() -> None:
@@ -116,7 +110,7 @@ def test_allowed_secret_passes(allowance: Allowance, tool: str, tool_input: dict
 def test_allowed_secret_still_asks_otherwise(
     allowance: Allowance, tool: str, tool_input: dict[str, Any]
 ) -> None:
-    assert SECRET in _labels(reasons(tool, tool_input, allowance))
+    assert SECRET in labels(reasons(tool, tool_input, allowance))
 
 
 def test_allowed_secret_is_still_guarded_by_other_rules() -> None:
@@ -140,7 +134,7 @@ def test_allowed_secret_is_still_guarded_by_other_rules() -> None:
     ],
 )
 def test_settings_edits_ask(tool: str, tool_input: dict[str, Any]) -> None:
-    assert _labels(reasons(tool, tool_input)) == {SETTINGS}
+    assert labels(reasons(tool, tool_input)) == {SETTINGS}
 
 
 @pytest.mark.parametrize(
@@ -174,7 +168,7 @@ def test_other_toml_files_pass(command: str) -> None:
 )
 def test_globs_that_expand_in_claude_ask(cwd: str, command: str) -> None:
     allowance = Allowance(home="/h", cwd=cwd)
-    assert SETTINGS in _labels(reasons("Bash", {"command": command}, allowance))
+    assert SETTINGS in labels(reasons("Bash", {"command": command}, allowance))
 
 
 @pytest.mark.parametrize(

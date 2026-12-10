@@ -4,7 +4,17 @@ import pytest
 
 from askfirst.rules import reasons
 
-from .test_rules import FORGE_READS, FORGE_WRITES, GIT_ALWAYS, GIT_CONDITIONAL, GIT_READS
+from .commands import (
+    DELETE_COMMANDS,
+    DELETES,
+    FORGE,
+    FORGE_READS,
+    FORGE_WRITES,
+    GIT,
+    GIT_ALWAYS,
+    GIT_CONDITIONAL,
+    GIT_READS,
+)
 
 TEMPLATES = (
     "{}",
@@ -20,13 +30,10 @@ TEMPLATES = (
     "if true; then {}; fi",
 )
 GUARDED = (
-    *(
-        (command, "deletes files")
-        for command in ("rm a", "rm -rf build", "rmdir d", "unlink f", "shred -u f", "trash x")
-    ),
-    *((f"git {args}", "changes git state") for args in GIT_ALWAYS),
-    *((command, "changes git state") for command in GIT_CONDITIONAL),
-    *((command, "writes to GitHub or GitLab") for command in FORGE_WRITES),
+    *((command, DELETES) for command in DELETE_COMMANDS),
+    *((f"git {args}", GIT) for args in GIT_ALWAYS),
+    *((command, GIT) for command in GIT_CONDITIONAL),
+    *((command, FORGE) for command in FORGE_WRITES),
 )
 READS = (*GIT_READS, *FORGE_READS)
 

@@ -101,22 +101,17 @@ def test_last_tokens_of_a_missing_file_is_none(tmp_path: Path) -> None:
     assert last_tokens(tmp_path / "missing.jsonl") is None
 
 
+@pytest.mark.parametrize("tokens", [0, 299_999, 300_000])
+def test_note_is_silent_at_or_below_threshold(tokens: int) -> None:
+    assert note(tokens, 300_000) is None
+
+
 @pytest.mark.parametrize(
-    ("tokens", "expected"),
-    [
-        (300_000, None),
-        (299_999, None),
-        (300_001, "~300k"),
-        (312_500, "~312k"),
-        (313_500, "~314k"),
-    ],
+    ("tokens", "shown"),
+    [(300_001, "~300k"), (312_500, "~312k"), (313_500, "~314k")],
 )
-def test_note_only_above_threshold(tokens: int, expected: str | None) -> None:
-    text = note(tokens, 300_000)
-    if expected is None:
-        assert text is None
-    else:
-        assert text == (
-            f"{expected} tokens in use; if this request is a new task, propose a new session "
-            "and write the handoff first."
-        )
+def test_note_above_threshold_shows_rounded_tokens(tokens: int, shown: str) -> None:
+    assert note(tokens, 300_000) == (
+        f"{shown} tokens in use; if this request is a new task, propose a new session "
+        "and write the handoff first."
+    )

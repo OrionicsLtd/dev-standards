@@ -45,7 +45,8 @@ def test_sliced_reads_are_allowed(tmp_path: Path, size: int, sliced: dict) -> No
 
 def test_null_offset_is_not_a_slice(tmp_path: Path) -> None:
     path = _file(tmp_path, "a.py", 401)
-    assert refusal(_read(path, tmp_path, offset=None, limit=None), THRESHOLD) is not None
+    reason = refusal(_read(path, tmp_path, offset=None, limit=None), THRESHOLD)
+    assert reason is not None and reason.startswith("a.py has 401 lines;")
 
 
 def test_other_tools_are_allowed(tmp_path: Path) -> None:
@@ -124,15 +125,19 @@ def test_count_lines_chunk_and_nul_boundaries(
 
 def test_falsy_agent_id_is_not_a_subagent(tmp_path: Path) -> None:
     event = {**_read(_file(tmp_path, "a.py", 1000), tmp_path), "agent_id": ""}
-    assert refusal(event, THRESHOLD) is not None
+    reason = refusal(event, THRESHOLD)
+    assert reason is not None and reason.startswith("a.py has 1000 lines;")
 
 
 def test_event_without_keys_is_allowed() -> None:
     assert refusal({}, THRESHOLD) is None
 
 
-def test_count_lines_of_a_directory_or_missing_file_is_none(tmp_path: Path) -> None:
+def test_count_lines_of_a_directory_is_none(tmp_path: Path) -> None:
     assert count_lines(tmp_path) is None
+
+
+def test_count_lines_of_a_missing_file_is_none(tmp_path: Path) -> None:
     assert count_lines(tmp_path / "missing") is None
 
 

@@ -18,9 +18,15 @@ def test_commands_found_in_compound_text() -> None:
     )
 
 
-def test_shell_keywords_are_dropped() -> None:
-    assert ("rm", "$f") in simple_commands('for f in a b; do rm "$f"; done')
-    assert ("git", "push") in simple_commands("if true; then git push; fi")
+@pytest.mark.parametrize(
+    ("text", "command"),
+    [
+        ('for f in a b; do rm "$f"; done', ("rm", "$f")),
+        ("if true; then git push; fi", ("git", "push")),
+    ],
+)
+def test_shell_keywords_are_dropped(text: str, command: tuple[str, ...]) -> None:
+    assert command in simple_commands(text)
 
 
 @pytest.mark.parametrize("text", ["case x in a) rm y ;; esac", "f() { rm y; }"])

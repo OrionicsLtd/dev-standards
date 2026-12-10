@@ -4,145 +4,18 @@ import pytest
 
 from askfirst.rules import reasons
 
-DELETES = "deletes files"
-GIT = "changes git state"
-FORGE = "writes to GitHub or GitLab"
-SECRET = "touches a likely secret file"
-
-GIT_ALWAYS = (
-    "am p.patch",
-    "apply p.diff",
-    "checkout -b x",
-    "cherry-pick abc",
-    "clean -fd",
-    "commit -m x",
-    "filter-branch x",
-    "filter-repo x",
-    "gc",
-    "merge main",
-    "mv a b",
-    "prune",
-    "pull",
-    "push origin main",
-    "rebase main",
-    "reset --hard",
-    "restore f",
-    "revert abc",
-    "rm f",
-    "submodule update",
-    "switch main",
-    "symbolic-ref HEAD refs/heads/x",
-    "update-ref refs/heads/x abc",
-)
-GIT_CONDITIONAL = (
-    "git add -A",
-    "git add f",
-    "git add -N -u",
-    "git add -N -p",
-    "git add -Nf x",
-    "git add -- -N",
-    "git branch -D x",
-    "git branch -df x",
-    "git branch -C a b",
-    "git stash",
-    "git stash pop",
-    "git tag v1",
-    "git config user.name X",
-    "git config --unset a.b",
-    "git reflog expire --all",
-    "git remote set-url origin u",
-    "git remote rm o",
-    "git worktree remove w",
-    "git worktree add -B b w",
-    "git worktree prune",
-    "git config --unset-all a.b",
-    "git config -e",
-    "git config set a.b c",
-    "git tag -a v1 -m x",
-    "git tag -d v1",
-    "git tag --sort=v:refname v2",
-    "git tag --format=x v3",
-    "git tag --sort v:refname",
-    "git tag --column v11",
-    "git tag -i v9",
-    "git tag --omit-empty v10",
-    "git stash -u",
-    "git stash -m x",
-    "git stash push",
-)
-GIT_READS = (
-    "git status",
-    "git diff",
-    "git log",
-    "git show",
-    "git fetch",
-    "git grep x",
-    "git blame f",
-    "git ls-files",
-    "git rev-parse HEAD",
-    "git branch",
-    "git branch -a",
-    "git stash list",
-    "git tag",
-    "git tag -l",
-    "git config --get user.name",
-    "git remote -v",
-    "git worktree list",
-    "git config --list",
-    "git config get user.name",
-    "git config user.name",
-    "git config -f f --get a.b",
-    "git tag -l 'v*'",
-    "git tag -n",
-    "git tag -n5",
-    "git tag --contains x",
-    "git tag --sort=-v:refname",
-    "git tag --format=%(refname)",
-    "git tag --sort=v:refname --column",
-    "git tag -i",
-    "git tag --ignore-case",
-    "git tag --color=never",
-    "git tag --no-color",
-    "git tag --no-column",
-    "git tag --omit-empty",
-    "git -C repo status",
-    "git stash show -p",
-    "git",
-    "git --version",
-    "git add -N f",
-    "git -C repo add -N f",
-    "git add --intent-to-add a b",
-    "git add f -N",
-    "git add -N -- -f",
-)
-FORGE_WRITES = (
-    "gh pr create",
-    "gh pr merge 3",
-    "gh pr checkout 3",
-    "gh issue comment 1 -b x",
-    "gh repo delete x",
-    "gh api repos/o/r/issues -f title=x",
-    "gh api -X POST x",
-    "gh api --method delete x",
-    "gh api -XPOST x",
-    "gh api x --method=POST",
-    "gh api x -ftitle=x",
-    "gh api x --field=a=b",
-    "glab mr create",
-    "glab mr approve 1",
-)
-FORGE_READS = (
-    "gh pr view 3",
-    "gh pr list",
-    "gh pr checks",
-    "gh run watch 9",
-    "gh auth status",
-    "gh search prs x",
-    "gh api repos/o/r",
-    "gh api -X GET x",
-    "gh api x --method=get",
-    "glab mr view 1",
-    "glab ci trace",
+from .commands import (
+    DELETE_COMMANDS,
+    DELETES,
+    FORGE,
+    FORGE_READS,
+    FORGE_WRITES,
+    GIT,
+    GIT_ALWAYS,
+    GIT_CONDITIONAL,
+    GIT_READS,
+    SECRET,
+    labels,
 )
 
 
@@ -150,19 +23,13 @@ def _bash(command: str) -> tuple[str, ...]:
     return reasons("Bash", {"command": command})
 
 
-def _labels(command: str) -> set[str]:
-    return {reason.split(": ", 1)[0] for reason in _bash(command)}
-
-
-@pytest.mark.parametrize(
-    "command", ["rm a", "rm -rf build", "rmdir d", "unlink f", "shred -u f", "trash x"]
-)
+@pytest.mark.parametrize("command", DELETE_COMMANDS)
 def test_deletion_commands_ask(command: str) -> None:
     assert _bash(command) == (f"{DELETES}: {command}",)
 
 
 def test_find_delete_asks() -> None:
-    assert _labels("find . -name '*.pyc' -delete") == {DELETES}
+    assert labels(_bash("find . -name '*.pyc' -delete")) == {DELETES}
 
 
 @pytest.mark.parametrize(
@@ -185,12 +52,12 @@ def test_find_exec_harmless_passes(command: str) -> None:
 
 @pytest.mark.parametrize("args", GIT_ALWAYS)
 def test_git_writes_ask(args: str) -> None:
-    assert _labels(f"git {args}") == {GIT}
+    assert labels(_bash(f"git {args}")) == {GIT}
 
 
 @pytest.mark.parametrize("command", GIT_CONDITIONAL)
 def test_git_conditional_writes_ask(command: str) -> None:
-    assert _labels(command) == {GIT}
+    assert labels(_bash(command)) == {GIT}
 
 
 @pytest.mark.parametrize(
@@ -204,7 +71,7 @@ def test_git_conditional_writes_ask(command: str) -> None:
     ],
 )
 def test_git_global_options_are_skipped(command: str) -> None:
-    assert _labels(command) == {GIT}
+    assert labels(_bash(command)) == {GIT}
 
 
 @pytest.mark.parametrize("command", GIT_READS)
@@ -214,7 +81,7 @@ def test_git_reads_pass(command: str) -> None:
 
 @pytest.mark.parametrize("command", FORGE_WRITES)
 def test_forge_writes_ask(command: str) -> None:
-    assert _labels(command) == {FORGE}
+    assert labels(_bash(command)) == {FORGE}
 
 
 @pytest.mark.parametrize("command", FORGE_READS)
@@ -222,9 +89,9 @@ def test_forge_reads_pass(command: str) -> None:
     assert _bash(command) == ()
 
 
-def test_shell_tests_and_arithmetic_pass() -> None:
-    assert _bash("[[ -f x ]] && (( n > 1 ))") == ()
-    assert _bash("[[ -f .env ]]") == ()
+@pytest.mark.parametrize("command", ["[[ -f x ]] && (( n > 1 ))", "[[ -f .env ]]"])
+def test_shell_tests_and_arithmetic_pass(command: str) -> None:
+    assert _bash(command) == ()
 
 
 @pytest.mark.parametrize(
@@ -241,7 +108,7 @@ def test_shell_tests_and_arithmetic_pass() -> None:
     ],
 )
 def test_nested_shells_are_checked(command: str, label: str) -> None:
-    assert _labels(command) == {label}
+    assert labels(_bash(command)) == {label}
 
 
 @pytest.mark.parametrize("command", ["diff <(git stash show) y", "echo $((2*3))"])
@@ -249,8 +116,15 @@ def test_nested_reads_pass(command: str) -> None:
     assert _bash(command) == ()
 
 
-def test_heredoc_body_is_data() -> None:
-    assert _bash("python3 - <<'EOF'\nprint(\"it's rm -rf /\")\nEOF") == ()
+@pytest.mark.parametrize(
+    "command",
+    ["python3 - <<'EOF'\nrm -rf /\nEOF", "python3 - <<'EOF'\nprint('it's rm -rf /')\nEOF"],
+)
+def test_heredoc_body_is_data(command: str) -> None:
+    assert _bash(command) == ()
+
+
+def test_tab_stripped_heredoc_ends_at_indented_delimiter() -> None:
     assert _bash("cat <<-END\n\trm x\n\tEND\nrm y") == (f"{DELETES}: rm y",)
 
 
