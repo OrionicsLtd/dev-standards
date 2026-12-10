@@ -12,15 +12,22 @@ IDF_RARE = math.log(3 / 2) + 1
 NORM = math.sqrt(IDF_RARE**2 + 1)
 
 
-def test_tokenize_lowercases_drops_stopwords_and_folds_plurals() -> None:
-    assert tokenize("Use this WHENEVER a pyproject.toml changes") == ("pyproject", "toml", "change")
-    assert tokenize("dependencies tests class bus readmes") == (
-        "dependency",
-        "test",
-        "class",
-        "bus",
-        "readme",
-    )
+def test_tokenize_lowercases_and_drops_stopwords() -> None:
+    assert tokenize("Use this WHENEVER a Pyproject.toml change") == ("pyproject", "toml", "change")
+
+
+@pytest.mark.parametrize(
+    ("word", "token"),
+    [
+        ("dependencies", "dependency"),
+        ("tests", "test"),
+        ("readmes", "readme"),
+        ("class", "class"),
+        ("bus", "bus"),
+    ],
+)
+def test_tokenize_folds_plurals(word: str, token: str) -> None:
+    assert tokenize(word) == (token,)
 
 
 def test_tokenize_drops_plurals_of_stopwords() -> None:

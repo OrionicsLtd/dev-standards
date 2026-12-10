@@ -12,6 +12,7 @@ from repo_files import (
     name_problems,
     parse_frontmatter,
     plugin_problems,
+    read_repo,
     reference_problems,
     reviewer_problems,
 )
@@ -60,9 +61,15 @@ def test_parse_frontmatter_reads_folded_and_plain_values() -> None:
     }
 
 
-def test_parse_frontmatter_returns_none_without_frontmatter() -> None:
-    assert parse_frontmatter("# Just a heading\n") is None
-    assert parse_frontmatter("---\nname: unterminated\n") is None
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("# Just a heading\n", id="no-opening-fence"),
+        pytest.param("---\nname: unterminated\n", id="no-closing-fence"),
+    ],
+)
+def test_parse_frontmatter_returns_none_without_frontmatter(text: str) -> None:
+    assert parse_frontmatter(text) is None
 
 
 def test_load_skills_keys_by_directory_and_skips_broken_files(tmp_path: Path) -> None:
@@ -84,7 +91,7 @@ def test_name_checks_report_mismatch_and_missing_frontmatter(tmp_path: Path) -> 
     _put(tmp_path, "agents/a.md", _doc("b"))
     _put(tmp_path, "agents/fine.md", _doc("fine"))
 
-    problems = name_problems(tmp_path)
+    problems = name_problems(read_repo(tmp_path))
 
     assert len(problems) == 5
     for fragment in ("skills/x", "skills/no-file", "skills/bare", "skills/blank", "agents/a.md"):
@@ -97,8 +104,7 @@ def test_long_descriptions_are_reported(tmp_path: Path) -> None:
 
     problems = length_problems((fits, over), limit=1024)
 
-    assert len(problems) == 1
-    assert "over" in problems[0] and "1025" in problems[0]
+    assert problems == ("over: description is 1025 characters, over 1024",)
 
 
 def test_dead_references_are_reported(tmp_path: Path) -> None:
@@ -117,7 +123,7 @@ def test_dead_references_are_reported(tmp_path: Path) -> None:
     _put(tmp_path, "docs/guide.md", "Run `real-agent`, then `docs-ghost`.\n")
     _put(tmp_path, "TODO.md", "Out of scope: `another-ghost`.\n")
 
-    problems = reference_problems(tmp_path, allowed=frozenset({"osv-scanner"}))
+    problems = reference_problems(read_repo(tmp_path), allowed=frozenset({"osv-scanner"}))
 
     assert sorted(problems) == sorted(
         (
@@ -134,7 +140,7 @@ def test_reviewer_name_agrees_in_a_consistent_repo(tmp_path: Path) -> None:
         tmp_path, gate="rev", agent="rev", entries=(("rev", DEVGATE_STOP), ("x", "echo hi"))
     )
 
-    assert reviewer_problems(root) == ()
+    assert reviewer_problems(read_repo(root)) == ()
 
 
 @pytest.mark.parametrize(
@@ -156,7 +162,7 @@ def test_reviewer_name_mismatch_is_reported(
 ) -> None:
     root = _reviewer_repo(tmp_path, gate=gate, agent=agent, entries=entries)
 
-    problems = reviewer_problems(root)
+    problems = reviewer_problems(read_repo(root))
 
     assert len(problems) == 1
     assert fragment in problems[0]
@@ -165,14 +171,14 @@ def test_reviewer_name_mismatch_is_reported(
 def test_reviewer_matcher_alternation_is_accepted(tmp_path: Path) -> None:
     root = _reviewer_repo(tmp_path, gate="rev", agent="rev", entries=(("rev|other", DEVGATE_STOP),))
 
-    assert reviewer_problems(root) == ()
+    assert reviewer_problems(read_repo(root)) == ()
 
 
 def test_reviewer_agent_name_must_match_gate(tmp_path: Path) -> None:
     root = _reviewer_repo(tmp_path, gate="rev", agent="rev", entries=(("rev", DEVGATE_STOP),))
     _put(root, "agents/rev.md", _doc("renamed"))
 
-    problems = reviewer_problems(root)
+    problems = reviewer_problems(read_repo(root))
 
     assert len(problems) == 1
     assert "renamed" in problems[0]
@@ -182,7 +188,7 @@ def test_reviewer_missing_from_gate_is_reported(tmp_path: Path) -> None:
     root = _reviewer_repo(tmp_path, gate="rev", agent="rev", entries=(("rev", DEVGATE_STOP),))
     _put(root, "hooks/devgate/gate.py", "OTHER = 1\n")
 
-    problems = reviewer_problems(root)
+    problems = reviewer_problems(read_repo(root))
 
     assert len(problems) == 1
     assert "REVIEWER" in problems[0]
@@ -217,7 +223,7 @@ def _plugin_repo(root: Path, **overrides: str) -> Path:
 
 
 def test_plugin_agrees_in_a_consistent_repo(tmp_path: Path) -> None:
-    assert plugin_problems(_plugin_repo(tmp_path)) == ()
+    assert plugin_problems(read_repo(_plugin_repo(tmp_path))) == ()
 
 
 @pytest.mark.parametrize(
@@ -256,7 +262,7 @@ def test_plugin_agrees_in_a_consistent_repo(tmp_path: Path) -> None:
 def test_plugin_disagreement_is_reported(
     tmp_path: Path, relative: str, text: str, fragment: str
 ) -> None:
-    problems = plugin_problems(_plugin_repo(tmp_path, **{relative: text}))
+    problems = plugin_problems(read_repo(_plugin_repo(tmp_path, **{relative: text})))
 
     assert len(problems) == 1
     assert fragment in problems[0]

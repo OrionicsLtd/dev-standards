@@ -1,23 +1,24 @@
 """Read this repository's skills, agents and reviewer wiring, and lint them.
 
-Each check returns a tuple of problem strings, empty when the repository is clean.
+`read_repo` reads the files once; each check is a pure function over what it read, returning a
+tuple of problem strings, empty when the repository is clean.
 """
 
 import ast
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 FENCE = "---"
 FOLDED = (">-", ">")
 SKILL_FILE = "SKILL.md"
-GATE = Path("hooks/devgate/gate.py")
-SETTINGS = Path("settings.example.json")
-PLUGIN_HOOKS = Path("hooks/hooks.json")
-MANIFEST = Path(".claude-plugin/plugin.json")
-MARKETPLACE = Path(".claude-plugin/marketplace.json")
+GATE = "hooks/devgate/gate.py"
+SETTINGS = "settings.example.json"
+PLUGIN_HOOKS = "hooks/hooks.json"
+MANIFEST = ".claude-plugin/plugin.json"
+MARKETPLACE = ".claude-plugin/marketplace.json"
 USER_HOOKS_DIR = '"$HOME/.claude/hooks/'
 PLUGIN_HOOKS_DIR = '"${CLAUDE_PLUGIN_ROOT}/hooks/'
 DEVGATE_SUBAGENT_STOP = re.compile(r'run_devgate\.py"?\s+subagent-stop\b')
@@ -33,6 +34,17 @@ class Doc:
     name: str
     path: Path
     description: str
+
+
+@dataclass(frozen=True)
+class RepoFiles:
+    """What the checks read: skill directory names, agent file stems, the files that may refer
+    to them, and the text of every file read, by path relative to the root (absent if missing)."""
+
+    skill_dirs: tuple[str, ...]
+    agents: tuple[str, ...]
+    referring: tuple[str, ...]
+    texts: Mapping[str, str]
 
 
 def parse_frontmatter(text: str) -> dict[str, str] | None:
@@ -56,7 +68,7 @@ def parse_frontmatter(text: str) -> dict[str, str] | None:
 
 
 def _skill_dirs(root: Path) -> list[Path]:
-    return sorted(path for path in (root / "skills").iterdir() if path.is_dir())
+    return sorted(path for path in (root / "skills").glob("*") if path.is_dir())
 
 
 def _agent_files(root: Path) -> list[Path]:
@@ -80,11 +92,45 @@ def _relative(root: Path, path: Path) -> str:
     return path.relative_to(root).as_posix()
 
 
-def _name_problem(root: Path, path: Path, expected: str, *, needs_description: bool) -> str | None:
-    where = _relative(root, path)
-    if not path.is_file():
+def _referring_files(root: Path) -> Iterator[Path]:
+    yield from sorted((root / "skills").rglob("*.md"))
+    yield from _agent_files(root)
+    yield from (path for path in (root / "CLAUDE.md", root / "README.md") if path.is_file())
+    yield from sorted((root / "docs").glob("*.md"))
+
+
+def read_repo(root: Path) -> RepoFiles:
+    """Read the skill, agent, reference and wiring files the checks look at."""
+    skill_dirs, agent_files = _skill_dirs(root), _agent_files(root)
+    referring = tuple(_referring_files(root))
+    wiring = (root / name for name in (GATE, SETTINGS, PLUGIN_HOOKS, MANIFEST, MARKETPLACE))
+    paths = (*(path / SKILL_FILE for path in skill_dirs), *referring, *wiring)
+    return RepoFiles(
+        skill_dirs=tuple(path.name for path in skill_dirs),
+        agents=tuple(path.stem for path in agent_files),
+        referring=tuple(_relative(root, path) for path in referring),
+        texts={
+            _relative(root, path): path.read_text()
+            for path in dict.fromkeys(paths)
+            if path.is_file()
+        },
+    )
+
+
+def _skill_file(name: str) -> str:
+    return f"skills/{name}/{SKILL_FILE}"
+
+
+def _agent_file(name: str) -> str:
+    return f"agents/{name}.md"
+
+
+def _name_problem(
+    texts: Mapping[str, str], where: str, expected: str, *, needs_description: bool
+) -> str | None:
+    if where not in texts:
         return f"{where}: missing"
-    fields = parse_frontmatter(path.read_text())
+    fields = parse_frontmatter(texts[where])
     if fields is None:
         return f"{where}: no frontmatter"
     if fields.get("name") != expected:
@@ -94,14 +140,15 @@ def _name_problem(root: Path, path: Path, expected: str, *, needs_description: b
     return None
 
 
-def name_problems(root: Path) -> tuple[str, ...]:
+def name_problems(repo: RepoFiles) -> tuple[str, ...]:
     """Skills whose name differs from their directory, agents whose name differs from their file."""
     skills = (
-        _name_problem(root, path / SKILL_FILE, path.name, needs_description=True)
-        for path in _skill_dirs(root)
+        _name_problem(repo.texts, _skill_file(name), name, needs_description=True)
+        for name in repo.skill_dirs
     )
     agents = (
-        _name_problem(root, path, path.stem, needs_description=False) for path in _agent_files(root)
+        _name_problem(repo.texts, _agent_file(name), name, needs_description=False)
+        for name in repo.agents
     )
     return tuple(problem for problem in (*skills, *agents) if problem)
 
@@ -115,22 +162,13 @@ def length_problems(skills: Iterable[Doc], limit: int) -> tuple[str, ...]:
     )
 
 
-def _referring_files(root: Path) -> Iterator[Path]:
-    yield from sorted((root / "skills").rglob("*.md"))
-    yield from _agent_files(root)
-    yield from (path for path in (root / "CLAUDE.md", root / "README.md") if path.is_file())
-    yield from sorted((root / "docs").glob("*.md"))
-
-
-def reference_problems(root: Path, allowed: frozenset[str]) -> tuple[str, ...]:
+def reference_problems(repo: RepoFiles, allowed: frozenset[str]) -> tuple[str, ...]:
     """References to skills, agents or hyphenated names that do not exist."""
-    skills = {path.name for path in _skill_dirs(root)}
-    agents = {path.stem for path in _agent_files(root)}
+    skills, agents = set(repo.skill_dirs), set(repo.agents)
     names = skills | agents | allowed
     problems = []
-    for path in _referring_files(root):
-        where = _relative(root, path)
-        for number, line in enumerate(path.read_text().splitlines(), start=1):
+    for where in repo.referring:
+        for number, line in enumerate(repo.texts[where].splitlines(), start=1):
             problems += [
                 f"{where}:{number}: skills/{name}/ is not a skill directory"
                 for name in SKILL_PATH.findall(line)
@@ -169,20 +207,20 @@ def _devgate_matchers(settings: dict) -> list[str | None]:
     ]
 
 
-def reviewer_problems(root: Path) -> tuple[str, ...]:
+def reviewer_problems(repo: RepoFiles) -> tuple[str, ...]:
     """Disagreements between gate.py's REVIEWER, its agent file and the SubagentStop matcher."""
-    reviewer = _gate_constant((root / GATE).read_text(), "REVIEWER")
+    reviewer = _gate_constant(repo.texts[GATE], "REVIEWER")
     if reviewer is None:
         return (f"{GATE}: no string REVIEWER assignment",)
     problems = []
-    agent = root / "agents" / f"{reviewer}.md"
-    if problem := _name_problem(root, agent, reviewer, needs_description=False):
+    agent = _agent_file(reviewer)
+    if problem := _name_problem(repo.texts, agent, reviewer, needs_description=False):
         problems.append(problem)
-    problems += _matcher_problems(json.loads((root / SETTINGS).read_text()), reviewer, SETTINGS)
+    problems += _matcher_problems(json.loads(repo.texts[SETTINGS]), reviewer, SETTINGS)
     return tuple(problems)
 
 
-def _matcher_problems(settings: dict, name: str, label: Path) -> list[str]:
+def _matcher_problems(settings: dict, name: str, label: str) -> list[str]:
     matchers = _devgate_matchers(settings)
     if not matchers:
         return [f"{label}: no SubagentStop entry runs devgate's subagent-stop"]
@@ -219,23 +257,23 @@ def _hook_entries(settings: dict, hooks_dir: str) -> list[tuple[str, str | None,
     ]
 
 
-def plugin_problems(root: Path) -> tuple[str, ...]:
+def plugin_problems(repo: RepoFiles) -> tuple[str, ...]:
     """Disagreements between the plugin manifests, gate.py's PLUGIN and the plugin's hooks."""
-    source = (root / GATE).read_text()
+    source = repo.texts[GATE]
     plugin, reviewer = _gate_constant(source, "PLUGIN"), _gate_constant(source, "REVIEWER")
     if plugin is None or reviewer is None:
         return (f"{GATE}: no string PLUGIN and REVIEWER assignments",)
     problems = []
-    name = json.loads((root / MANIFEST).read_text()).get("name")
+    name = json.loads(repo.texts[MANIFEST]).get("name")
     if name != plugin:
         problems.append(f"{MANIFEST}: name {name!r} should be {plugin!r}")
-    marketplace = json.loads((root / MARKETPLACE).read_text())
+    marketplace = json.loads(repo.texts[MARKETPLACE])
     listed = [entry.get("name") for entry in marketplace["plugins"]]
     if plugin not in listed:
         problems.append(f"{MARKETPLACE}: lists {listed}, not {plugin!r}")
-    plugin_hooks = json.loads((root / PLUGIN_HOOKS).read_text())
+    plugin_hooks = json.loads(repo.texts[PLUGIN_HOOKS])
     problems += _matcher_problems(plugin_hooks, f"{plugin}:{reviewer}", PLUGIN_HOOKS)
-    user = _hook_entries(json.loads((root / SETTINGS).read_text()), USER_HOOKS_DIR)
+    user = _hook_entries(json.loads(repo.texts[SETTINGS]), USER_HOOKS_DIR)
     if user != _hook_entries(plugin_hooks, PLUGIN_HOOKS_DIR):
         problems.append(f"{PLUGIN_HOOKS}: hooks differ from {SETTINGS}")
     return tuple(problems)

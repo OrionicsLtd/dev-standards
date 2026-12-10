@@ -7,6 +7,7 @@ import pytest
 
 from evalcases import (
     Case,
+    EvalFile,
     as_param,
     coverage_problems,
     duplicate_prompts,
@@ -156,20 +157,25 @@ def test_required_negatives_are_reported_when_missing(tmp_path: Path) -> None:
 
     problems = missing_negatives(files, required=(("alpha", "beta"), ("beta", "alpha")))
 
-    assert len(problems) == 1
-    assert "beta" in problems[0] and "alpha" in problems[0]
+    assert problems == ("evals/beta.json needs a negative that alpha wins",)
 
 
-def test_known_pair_reason_reads_either_file(tmp_path: Path) -> None:
-    files = (
-        load_eval(_eval(tmp_path, "alpha", known_pair_collisions={"beta": "shared"}), SKILLS),
-        load_eval(_eval(tmp_path, "beta"), SKILLS),
-        load_eval(_eval(tmp_path, "gamma"), SKILLS),
+def _paired_files(directory: Path) -> tuple[EvalFile, ...]:
+    """alpha's file accepts its overlap with beta; beta's and gamma's accept none."""
+    return (
+        load_eval(_eval(directory, "alpha", known_pair_collisions={"beta": "shared"}), SKILLS),
+        load_eval(_eval(directory, "beta"), SKILLS),
+        load_eval(_eval(directory, "gamma"), SKILLS),
     )
 
-    assert known_pair_reason(files, "alpha", "beta") == "shared"
-    assert known_pair_reason(files, "beta", "alpha") == "shared"
-    assert known_pair_reason(files, "alpha", "gamma") is None
+
+@pytest.mark.parametrize(("a", "b"), [("alpha", "beta"), ("beta", "alpha")])
+def test_known_pair_reason_reads_either_file(tmp_path: Path, a: str, b: str) -> None:
+    assert known_pair_reason(_paired_files(tmp_path), a, b) == "shared"
+
+
+def test_unlisted_pair_has_no_reason(tmp_path: Path) -> None:
+    assert known_pair_reason(_paired_files(tmp_path), "alpha", "gamma") is None
 
 
 def test_known_collision_marks_case_as_strict_xfail() -> None:
