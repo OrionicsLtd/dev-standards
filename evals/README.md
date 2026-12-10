@@ -15,11 +15,11 @@ eval over the descriptions and a lint over the skill, agent and hook files.
 From the repository root:
 
 ```bash
-uv run --no-project --with pytest pytest
+uv run pytest -n auto tests
 ```
 
 ```bash
-uvx ruff check tests && uvx ruff format --check tests
+uv run ruff check tests && uv run ruff format --check tests
 ```
 
 ## Adding an eval
@@ -50,21 +50,25 @@ once the descriptions are fixed so that the marker gets removed.
 - No model calls and no measure of how Claude actually routes: TF-IDF is a lexical proxy
   that flags descriptions sharing vocabulary, not a simulation of the model.
 - Does not rewrite descriptions; a failing eval is recorded as a known collision.
-- Does not collect the existing suites under `hooks/` or `skills/security-advisories/`;
-  they keep their own `pyproject.toml`.
 - Does not check agent description length, nor references to single-word skill names
   such as `testing` (indistinguishable from code in backticks).
 
 ## Interface
 
-- `pyproject.toml` at the root: `[tool.ruff]` with the rules `hooks/` uses,
-  `[tool.pytest.ini_options]` with `testpaths = ["tests"]`, `pythonpath = ["tests"]`.
-  devgate reads the root `pyproject.toml`, so the suite runs under its Stop check once
-  pytest is reachable (a lock file or `.venv`, or pytest on `PATH`). `hooks/` keeps
-  linting under its own, nearer `pyproject.toml`.
+- `pyproject.toml` at the root: `[tool.ruff]` with the rules `hooks/` uses, a `dev`
+  dependency group (ruff, pytest, pyright, pytest-xdist), and `[tool.pytest.ini_options]`
+  whose `testpaths` collect `tests/`, the suites under `hooks/*/tests` and
+  `skills/security-advisories/scripts/advisories/tests`, with
+  `pythonpath = ["tests", "hooks", "skills/security-advisories/scripts"]`. devgate reads
+  the root `pyproject.toml`, so the suites run under its Stop check once pytest is
+  reachable (a lock file or `.venv`, or pytest on `PATH`). `hooks/` keeps linting under
+  its own, nearer `pyproject.toml`.
 - `tests/repo_files.py`: `Doc(name, path, description)`; `parse_frontmatter(text) ->
   dict[str, str] | None` (None without frontmatter); `load_skills(root) -> tuple[Doc, ...]`;
-  pure lint checks, each returning a tuple of problem strings (empty when clean).
+  `read_repo(root) -> RepoFiles` reads the skill, agent, reference and wiring files once;
+  the lint checks (`name_problems`, `length_problems`, `reference_problems`,
+  `reviewer_problems`, `plugin_problems`) are pure functions over a `RepoFiles` (or the
+  `Doc`s), each returning a tuple of problem strings (empty when clean).
 - `tests/tfidf.py`: `tokenize(text)`, `fit(descriptions) -> Index`,
   `rank(index, prompt) -> tuple[tuple[str, float], ...]`, `routes_to(ranking, skill)`,
   `pair_scores(index) -> tuple[tuple[str, str, float], ...]`, `collides(score, ceiling)`.
@@ -143,7 +147,8 @@ Lint:
 
 | Req | Test | Level | Input → expected |
 |---|---|---|---|
-| R1 | `test_tokenize_lowercases_drops_stopwords_and_folds_plurals` | unit | `"Use this WHENEVER a pyproject.toml changes"` → `("pyproject", "toml", "change")`; `"dependencies tests class bus readmes"` → `("dependency", "test", "class", "bus", "readme")` |
+| R1 | `test_tokenize_lowercases_and_drops_stopwords` | unit | `"Use this WHENEVER a Pyproject.toml change"` → `("pyproject", "toml", "change")` |
+| R1 | `test_tokenize_folds_plurals` (parametrised) | unit | `dependencies` → `dependency`, `tests` → `test`, `readmes` → `readme`; `class` and `bus` unchanged |
 | R1 | `test_tokenize_drops_plurals_of_stopwords` | unit | `"It needs retries and uses its cache"` → `("retry", "cache")` |
 | R2 | `test_fit_weights_match_hand_computed_idf` | unit | corpus `a: "alpha beta"`, `b: "beta gamma"` → `pair_scores` gives `cos(a, b) = 1 / 2.975332 = 0.336097` (approx 1e-6) |
 | R2 | `test_rank_ignores_unknown_words` | unit | prompt `"alpha zeta"` → `a` scores `1.405465 / 1.724915 = 0.814802`, `b` scores 0 |
@@ -154,7 +159,7 @@ Lint:
 | R6, R7 | `test_descriptions_stay_apart[<a>/<b>]` | integration | every pair of this repo's descriptions |
 | R6 | `test_pair_scores_rate_identical_descriptions_one_and_disjoint_zero` | unit | `x`, `y` identical and `z` disjoint → `x`/`y` approx 1.0, `x`/`z` and `y`/`z` 0 |
 | R6 | `test_collides_at_and_above_the_ceiling` | unit | ceiling 0.35: 0.35 and 0.36 collide; 0.3499 and 0 do not |
-| R6 | `test_every_pair_of_skills_is_scored` | integration | this repo: one score per unordered pair of skills |
+| R6 | `test_every_skill_is_paired_with_every_other_once` | integration | this repo: each skill appears in exactly n - 1 pairs, each pair once, names in order |
 | R7 | `test_known_collision_marks_case_as_strict_xfail` | unit | a case with `known_collision: "r"` → pytest param with `xfail(strict=True, reason="r")`; without → no marks |
 | R8 | `test_eval_coverage_names_missing_and_unknown_skills` | unit | skills `{a, b}`, files `{a, c}` → problems name `b` and `c` |
 | R8 | `test_every_skill_has_an_eval_file` | integration | this repo: no problems |

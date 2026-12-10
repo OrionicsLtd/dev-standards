@@ -11,7 +11,24 @@ src = ["tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "N"]
 
+[tool.pyright]
+pythonVersion = "3.12"
+
 [tool.pytest.ini_options]
-pythonpath = ["tests"]
-testpaths = ["tests"]
+pythonpath = ["tests", "hooks", "skills/security-advisories/scripts"]
+testpaths = [
+    "tests",
+    "hooks/devgate/tests",
+    "hooks/context/tests",
+    "hooks/askfirst/tests",
+    "skills/security-advisories/scripts/advisories/tests",
+]
 addopts = "-p no:cacheprovider"
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-xdist>=3.8.0",
+    "ruff>=0.17.7",
+]

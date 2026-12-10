@@ -2,7 +2,6 @@
 
 import json
 from collections.abc import Callable
-from itertools import combinations
 from pathlib import Path
 
 import pytest
@@ -22,6 +21,7 @@ from repo_files import (
     load_skills,
     name_problems,
     plugin_problems,
+    read_repo,
     reference_problems,
     reviewer_problems,
 )
@@ -39,6 +39,7 @@ NEARBY_PAIRS = (
 )
 
 SKILLS = load_skills(ROOT)
+REPO = read_repo(ROOT)
 NAMES = frozenset(skill.name for skill in SKILLS)
 INDEX = fit({skill.name: skill.description for skill in SKILLS})
 EVALS: tuple[EvalFile, ...] = load_evals(ROOT / "evals", NAMES)
@@ -76,10 +77,14 @@ def test_descriptions_stay_apart(a: str, b: str, score: float) -> None:
     assert not collides(score, COLLISION_CEILING), f"{a} and {b} descriptions score {score:.3f}"
 
 
-def test_every_pair_of_skills_is_scored() -> None:
-    scored = {(a, b) for a, b, _ in pair_scores(INDEX)}
+def test_every_skill_is_paired_with_every_other_once() -> None:
+    """Each skill meets the other n - 1 once, so the collision check misses no pair."""
+    pairs = [(a, b) for a, b, _ in pair_scores(INDEX)]
+    meetings = {name: sum(name in pair for pair in pairs) for name in NAMES}
 
-    assert scored == set(combinations(sorted(NAMES), 2))
+    assert all(a < b for a, b in pairs)
+    assert len(set(pairs)) == len(pairs)
+    assert meetings == dict.fromkeys(NAMES, len(NAMES) - 1)
 
 
 def test_every_skill_has_an_eval_file() -> None:
@@ -97,9 +102,9 @@ def test_required_collisions_have_negatives() -> None:
 
 
 CHECKS: dict[str, Callable[[], tuple[str, ...]]] = {
-    "names": lambda: name_problems(ROOT),
+    "names": lambda: name_problems(REPO),
     "lengths": lambda: length_problems(SKILLS, DESCRIPTION_LIMIT),
-    "references": lambda: reference_problems(ROOT, ALLOWED_NAMES),
+    "references": lambda: reference_problems(REPO, ALLOWED_NAMES),
 }
 
 
@@ -109,11 +114,11 @@ def test_repository_is_clean(check: str) -> None:
 
 
 def test_reviewer_name_agrees() -> None:
-    assert reviewer_problems(ROOT) == ()
+    assert reviewer_problems(REPO) == ()
 
 
 def test_plugin_agrees_with_gate_and_settings() -> None:
-    assert plugin_problems(ROOT) == ()
+    assert plugin_problems(REPO) == ()
 
 
 @pytest.mark.parametrize("path", ["hooks/hooks.json", "settings.example.json"])

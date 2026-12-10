@@ -37,6 +37,7 @@ htmlcov/
 # Logs
 *.log
 
-uv.lock
-# Specs used while building; kept locally
-docs/specs/
+
+# Development runs from the root project; a lock beside a subproject is a stray
+hooks/uv.lock
+skills/security-advisories/scripts/uv.lock
