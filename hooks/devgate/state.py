@@ -7,7 +7,7 @@ wrote, the last passing fingerprint and the block count belong to one session.
 import fcntl
 import json
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -15,7 +15,7 @@ from pathlib import Path
 from .diff import git
 
 
-@dataclass
+@dataclass(frozen=True)
 class Session:
     """What one session has already been held to."""
 
@@ -129,7 +129,7 @@ def save_backlog(root: Path, entries: dict[str, dict]) -> None:
     (directory(root) / "oversized.json").write_text(json.dumps(entries, indent=1, sort_keys=True))
 
 
-def note_oversized(root: Path, sizes: dict[str, int], today: str) -> None:
+def note_oversized(root: Path, sizes: Mapping[str, int], today: str) -> None:
     """Add or refresh oversized files on the split backlog, keeping each one's first-seen date."""
     if not sizes:
         return

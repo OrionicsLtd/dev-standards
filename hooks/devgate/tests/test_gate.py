@@ -1,5 +1,6 @@
 """Integration tests: hook events against a scratch git repository."""
 
+import dataclasses
 import difflib
 import io
 import json
@@ -10,15 +11,20 @@ import sys
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 from devgate_builders import executable
 
 from devgate import cli, state
+from devgate.diff import snapshot
 
 PASSING_REPORT = "Ran pytest.\nNot verified: nothing"
 LAUNCHER = Path(__file__).resolve().parents[2] / "run_devgate.py"
+NOW = 1_800_000_000.0
+REVIEW_EXPIRY = 600
+EXPIRING = f"checks = []\nreview_threshold = 5\nreview_expiry = {REVIEW_EXPIRY}\n"
 
 pytestmark = pytest.mark.usefixtures("home")
 
@@ -36,12 +42,14 @@ def repo(tmp_path: Path, make_repo: Callable[[Path], Path]) -> Path:
     return path
 
 
-def _fire(monkeypatch: pytest.MonkeyPatch, hook: str, repo: Path, **fields: object) -> dict:
+def _fire(
+    monkeypatch: pytest.MonkeyPatch, hook: str, repo: Path, now: float = NOW, **fields: object
+) -> dict:
     event = {"session_id": "s1", "cwd": str(repo), **fields}
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event)))
     out = io.StringIO()
     monkeypatch.setattr(sys, "stdout", out)
-    assert cli.main(["devgate", hook]) == 0
+    assert cli.main(["devgate", hook], now) == 0
     return json.loads(out.getvalue() or "{}")
 
 
@@ -166,27 +174,53 @@ def test_a_running_review_lets_the_turn_end_until_it_reports(
 def test_an_abandoned_review_stops_counting_as_running(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    config = "checks = []\nreview_threshold = 5\nreview_expiry = 0\n"
-    _configure(repo, config)
+    _configure(repo, EXPIRING)
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "app.py", "x = 1\n" + _lines(0, 10))
     _launch(monkeypatch, repo)
-    reply = _fire(monkeypatch, "stop", repo, last_assistant_message="done")
+    reply = _fire(monkeypatch, "stop", repo, NOW + REVIEW_EXPIRY, last_assistant_message="done")
     assert "diff-reviewer" in reply["reason"]
 
 
 def test_a_review_outliving_the_expiry_still_counts_for_its_launch(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    config = "checks = []\nreview_threshold = 5\nreview_expiry = 0\n"
-    _configure(repo, config)
+    _configure(repo, EXPIRING)
     _fire(monkeypatch, "session-start", repo)
     _write(monkeypatch, repo, "app.py", "x = 1\n" + _lines(0, 10))
     _launch(monkeypatch, repo)
     _write(monkeypatch, repo, "app.py", "x = 1\n" + _lines(0, 16))
-    _report(monkeypatch, repo)
-    reason = _fire(monkeypatch, "stop", repo, last_assistant_message="done")["reason"]
+    later = NOW + REVIEW_EXPIRY
+    _fire(monkeypatch, "subagent-stop", repo, later, agent_type="diff-reviewer", agent_id="a1")
+    reason = _fire(monkeypatch, "stop", repo, later, last_assistant_message="done")["reason"]
     assert reason.startswith("6 added lines have not been independently reviewed")
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "running"), [(REVIEW_EXPIRY - 1, True), (REVIEW_EXPIRY, False)]
+)
+def test_a_review_past_its_expiry_stops_counting_as_running(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, elapsed: int, running: bool
+) -> None:
+    _configure(repo, EXPIRING)
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "app.py", "x = 1\n" + _lines(0, 10))
+    _launch(monkeypatch, repo)
+    reply = _fire(monkeypatch, "stop", repo, NOW + elapsed, last_assistant_message="done")
+    assert ("still running" in reply.get("systemMessage", "")) is running
+    assert ("diff-reviewer` agent" in reply.get("reason", "")) is not running
+
+
+def test_the_backlog_date_is_the_day_of_now(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    big = "".join(f"v{i} = {i}\n" for i in range(450))
+    (repo / "big.py").write_text(big)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "big"], cwd=repo, check=True)
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "big.py", big + "".join(f"w{i} = {i}\n" for i in range(30)))
+    noon = datetime(2026, 3, 4, 12).timestamp()
+    _fire(monkeypatch, "stop", repo, noon, last_assistant_message="done")
+    assert state.backlog(repo)["big.py"]["since"] == "2026-03-04"
 
 
 def test_each_report_stamps_its_own_launch_in_any_order(
@@ -773,6 +807,72 @@ def test_missing_script_tool_is_named_not_blocked(
     named = "Ran pytest.\nNot verified: lint, eslint is not installed"
     reply = _fire(monkeypatch, "stop", repo, last_assistant_message=named)
     assert "decision" not in reply and "lint – not installed" in reply["systemMessage"]
+
+
+def test_a_stop_with_nothing_to_judge_resets_the_block_count(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fire(monkeypatch, "session-start", repo)
+    started = state.load_session(repo, "s1")
+    assert started is not None
+    state.save_session(repo, "s1", dataclasses.replace(started, blocks=2))
+    assert _fire(monkeypatch, "stop", repo, last_assistant_message="chat") == {}
+    saved = state.load_session(repo, "s1")
+    assert saved is not None
+    assert (saved.blocks, saved.passed) == (0, snapshot(repo).fingerprint)
+
+
+def _counted_check(repo: Path, marker: Path) -> None:
+    """Configure a passing check that appends a line to `marker` each time it runs."""
+    check = f"""review_threshold = 999
+[[checks]]
+name = "count"
+cmd = "sh -c 'echo ran >> {marker}'"
+"""
+    _configure(repo, check)
+
+
+def test_a_passed_check_does_not_run_again(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = tmp_path / "runs"
+    _counted_check(repo, marker)
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "a.py", "x = 2\n")
+    _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
+    _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
+    assert marker.read_text().splitlines() == ["ran"]
+
+
+def test_a_doc_edit_does_not_rerun_a_passed_check(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = tmp_path / "runs"
+    _counted_check(repo, marker)
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "a.py", "x = 2\n")
+    _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
+    _write(monkeypatch, repo, "notes.md", "a note\n")
+    _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
+    assert marker.read_text().splitlines() == ["ran"]
+
+
+def test_a_session_file_without_modules_is_judged(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = {"baseline": {}, "passed": "", "checked": "", "blocks": 0}
+    (state.directory(repo) / "session-s1.json").write_text(json.dumps(old))
+    _write(monkeypatch, repo, "a.py", "x = 1  # as requested by the user\n")
+    reply = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
+    assert reply["decision"] == "block" and "a.py:1" in reply["reason"]
+
+
+def test_the_saved_session_keeps_its_keys(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "a.py", "x = 1  # as requested by the user\n")
+    assert _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)["decision"]
+    saved = json.loads((repo / ".git/devgate/session-s1.json").read_text())
+    assert saved.keys() == {"baseline", "passed", "checked", "blocks", "modules"}
 
 
 def test_bad_suffixes_fail_open(

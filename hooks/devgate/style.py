@@ -69,7 +69,7 @@ def banned(files: tuple[FileDiff, ...], config: Config) -> list[Finding]:
 
 
 def _sizes(
-    files: tuple[FileDiff, ...], lengths: dict[str, int], config: Config
+    files: tuple[FileDiff, ...], lengths: Mapping[str, int], config: Config
 ) -> list[tuple[str, int, int]]:
     """Return (path, length, growth) for every non-exempt code file now over the size limit."""
     sizes = []
@@ -82,7 +82,7 @@ def _sizes(
 
 
 def oversized(
-    files: tuple[FileDiff, ...], lengths: dict[str, int], config: Config
+    files: tuple[FileDiff, ...], lengths: Mapping[str, int], config: Config
 ) -> list[Finding]:
     """Flag code files this change pushed over the size limit."""
     return [
@@ -93,7 +93,7 @@ def oversized(
 
 
 def grown(
-    files: tuple[FileDiff, ...], lengths: dict[str, int], config: Config
+    files: tuple[FileDiff, ...], lengths: Mapping[str, int], config: Config
 ) -> list[tuple[str, int, int]]:
     """Files already over the limit that this change grew further: (path, lines, growth)."""
     return [
@@ -103,7 +103,7 @@ def grown(
     ]
 
 
-def growing(files: tuple[FileDiff, ...], lengths: dict[str, int], config: Config) -> list[str]:
+def growing(files: tuple[FileDiff, ...], lengths: Mapping[str, int], config: Config) -> list[str]:
     """Name files already over the limit that this change grew further, as split candidates."""
     return [
         f"{path} ({length} lines, +{growth})"
@@ -126,7 +126,7 @@ def is_module(path: str, config: Config) -> bool:
 
 def crowded(
     created: tuple[FileDiff, ...],
-    modules: dict[str, int],
+    modules: Mapping[str, int],
     start: Mapping[str, int] | None,
     config: Config,
 ) -> list[Finding]:

@@ -1,15 +1,16 @@
-"""Decide whether a turn may end: checks, style rules, independent review, then the report."""
+"""Decide whether a turn may end: check results, style rules, independent review, then the report.
+
+Pure: the shell reads the working tree, runs the checks and saves the session."""
 
 import hashlib
 import re
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
-from pathlib import Path
+from dataclasses import dataclass, field, replace
 
 from . import checks, leaks, state, style, suppressions
 from .config import Config
-from .diff import FileDiff, Snapshot, added_lines, git, line_key
+from .diff import FileDiff, Snapshot, added_lines, line_key
 from .findings import Finding
 
 REVIEWER = "diff-reviewer"
@@ -24,12 +25,39 @@ LISTED_PATHS = 8
 class Decision:
     """`reason` blocks the stop and goes to Claude; `notice` is shown to the user; `checked` is the
     code fingerprint the checks passed at, if they ran and passed; `settled` is false while the
-    verdict waits on a running review, so the same change is judged again once it reports."""
+    verdict waits on a running review, so the same change is judged again once it reports;
+    `oversized` holds the files to add to the split backlog, path -> lines."""
 
     reason: str = ""
     notice: str = ""
     checked: str = ""
     settled: bool = True
+    oversized: Mapping[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Scope:
+    """The part of the change a stop judges, worked out from the snapshot alone: the lines the
+    session answers for in reviewed files (`own`), those files cut down to them (`mine`) and in
+    full (`touched`), their code fingerprint, the session's new modules and the secrets section
+    for every line it wrote."""
+
+    own: Counter[str]
+    mine: tuple[FileDiff, ...]
+    touched: tuple[FileDiff, ...]
+    fingerprint: str
+    created: tuple[FileDiff, ...]
+    secrets: str
+
+
+@dataclass(frozen=True)
+class Facts:
+    """What the shell read from the working tree, the tools and the review state for a scope."""
+
+    results: tuple[checks.Result, ...] = ()
+    lengths: Mapping[str, int] = field(default_factory=dict)
+    modules: Mapping[str, int] = field(default_factory=dict)
+    reviewed: Counter[str] = field(default_factory=Counter)
 
 
 def is_reviewer(agent_type: str) -> bool:
@@ -47,30 +75,6 @@ def code_fingerprint(files: tuple[FileDiff, ...], config: Config) -> str:
     return digest.hexdigest()
 
 
-def _lengths(root: Path, files: tuple[FileDiff, ...]) -> dict[str, int]:
-    lengths = {}
-    for file in files:
-        try:
-            lengths[file.path] = len((root / file.path).read_text().splitlines())
-        except (OSError, UnicodeDecodeError):
-            continue
-    return lengths
-
-
-def _listed(root: Path, where: str) -> list[str]:
-    """Tracked and untracked files under `where`. Files git ignores, such as a generated
-    `_version.py`, are not part of a package's design and don't count."""
-    listed = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", where)
-    return [path for path in listed.split("\0") if path and (root / path).is_file()]
-
-
-def package_counts(root: Path, config: Config) -> dict[str, int]:
-    """Count the modules in every package of the repository."""
-    return dict(
-        Counter(style.package(path) for path in _listed(root, ".") if style.is_module(path, config))
-    )
-
-
 def created(snap: Snapshot, baseline: Mapping[str, int], config: Config) -> tuple[FileDiff, ...]:
     """New modules with no line in the baseline: the session's, however they were written."""
     present = {key.split("\0", 1)[0] for key in baseline}
@@ -81,19 +85,10 @@ def created(snap: Snapshot, baseline: Mapping[str, int], config: Config) -> tupl
     )
 
 
-def _modules(root: Path, files: tuple[FileDiff, ...], config: Config) -> dict[str, int]:
-    """Count the modules in every package these new modules belong to."""
-    counts = {}
-    for name in {style.package(file.path) for file in files}:
-        children = [path for path in _listed(root, name or ".") if style.package(path) == name]
-        counts[name] = sum(style.is_module(path, config) for path in children)
-    return counts
-
-
 def _style(
     mine: tuple[FileDiff, ...],
     touched: tuple[FileDiff, ...],
-    lengths: dict[str, int],
+    lengths: Mapping[str, int],
     crowded: list[Finding],
     config: Config,
 ) -> str:
@@ -176,7 +171,7 @@ def _name_missing(missing: list[str], unverified: str) -> str:
     )
 
 
-def _summary(results: list[checks.Result], candidates: list[str]) -> str:
+def _summary(results: tuple[checks.Result, ...], candidates: list[str]) -> str:
     ran = [r for r in results if not r.skipped]
     lines = []
     if ran:
@@ -187,59 +182,70 @@ def _summary(results: list[checks.Result], candidates: list[str]) -> str:
     return "\n".join(lines)
 
 
-def evaluate(
-    root: Path,
-    snap: Snapshot,
-    session: state.Session,
-    written: Counter[str],
-    config: Config,
-    message: str,
-    reviewing: bool,
-    today: str,
-) -> Decision:
-    """Return whether the turn may end; checks re-run only when code changed since they passed.
-
-    While a review is running the turn may end without a report: the reviewer's report starts a
-    new turn, and the change is judged in full at its end."""
+def scope(
+    snap: Snapshot, session: state.Session, written: Counter[str], config: Config
+) -> Scope | None:
+    """Return what a stop judges, or None when the change already passed or the session wrote
+    no line of it."""
     anywhere = own_lines(snap, session, written, EVERY_FILE)
     if snap.fingerprint == session.passed or not anywhere:
-        return Decision()
-    secrets = _secrets(_own_files(snap, anywhere))
+        return None
     own = own_lines(snap, session, written, config.review_suffixes)
-    if not own:
-        return Decision(reason=FIX + secrets) if secrets else Decision()
     mine = _own_files(snap, own)
     paths = {file.path for file in mine}
     touched = tuple(file for file in snap.files if file.path in paths)
-    fingerprint = code_fingerprint(touched, config)
-    results: list[checks.Result] = []
-    if fingerprint != session.checked:
-        changed = tuple(sorted(path for path in paths if (root / path).is_file()))
-        results = checks.run_all(config.checks, root, changed, config.timeout)
-    failed = [r for r in results if not r.passed and not r.missing]
+    return Scope(
+        own=own,
+        mine=mine,
+        touched=touched,
+        fingerprint=code_fingerprint(touched, config),
+        created=created(snap, session.baseline, config),
+        secrets=_secrets(_own_files(snap, anywhere)),
+    )
+
+
+def evaluate(
+    scope: Scope,
+    facts: Facts,
+    session: state.Session,
+    config: Config,
+    message: str,
+    reviewing: bool,
+) -> Decision:
+    """Return whether the turn may end, given what the shell gathered for this scope.
+
+    While a review is running the turn may end without a report: the reviewer's report starts a
+    new turn, and the change is judged in full at its end."""
+    if not scope.own:
+        return Decision(reason=FIX + scope.secrets) if scope.secrets else Decision()
+    failed = [r for r in facts.results if not r.passed and not r.missing]
     problems = [f"`{r.name}` failed:\n{leaks.redact(r.output)}" for r in failed]
-    lengths = _lengths(root, touched)
-    made = created(snap, session.baseline, config)
-    crowded = style.crowded(made, _modules(root, made, config), session.modules, config)
-    problems += filter(None, [_style(mine, touched, lengths, crowded, config), secrets])
+    crowded = style.crowded(scope.created, facts.modules, session.modules, config)
+    style_rules = _style(scope.mine, scope.touched, facts.lengths, crowded, config)
+    problems += filter(None, [style_rules, scope.secrets])
     if problems:
         return Decision(reason=FIX + "\n\n".join(problems))
-    # While a tool is missing the checks stay unrecorded: every stop until the report names it,
-    # and the first after any later code change, runs them again, so an install is picked up.
-    missing = [r.name for r in results if r.missing]
-    checked = "" if missing else fingerprint
     # Files already oversized that grew further never block: they go on the split backlog, which
     # every session start shows, and in the notice.
-    grown = style.grown(touched, lengths, config)
-    state.note_oversized(root, {path: length for path, length, _ in grown}, today)
-    candidates = style.growing(touched, lengths, config)
+    grown = style.grown(scope.touched, facts.lengths, config)
+    decision = _verdict(scope, facts, config, message, reviewing)
+    return replace(decision, oversized={path: length for path, length, _ in grown})
+
+
+def _verdict(scope: Scope, facts: Facts, config: Config, message: str, reviewing: bool) -> Decision:
+    """Judge a change with no problems on its review and its report."""
+    # While a tool is missing the checks stay unrecorded: every stop until the report names it,
+    # and the first after any later code change, runs them again, so an install is picked up.
+    missing = [r.name for r in facts.results if r.missing]
+    checked = "" if missing else scope.fingerprint
+    candidates = style.growing(scope.touched, facts.lengths, config)
     if reviewing:
         waiting = f"devgate: `{REVIEWER}` is still running; the report is checked once it is back."
-        notice = "\n".join(filter(None, [_summary(results, candidates), waiting]))
+        notice = "\n".join(filter(None, [_summary(facts.results, candidates), waiting]))
         return Decision(notice=notice, checked=checked, settled=False)
-    pending = own - state.reviewed(root)
+    pending = scope.own - facts.reviewed
     if sum(pending.values()) >= config.review_threshold:
-        reason = _review_request(pending, mine, config)
+        reason = _review_request(pending, scope.mine, config)
         return Decision(reason=reason, checked=checked)
     evidence = EVIDENCE.search(message)
     if not evidence:
@@ -250,4 +256,23 @@ def evaluate(
         )
     if unnamed := _name_missing(missing, message[evidence.start() :]):
         return Decision(reason=unnamed)
-    return Decision(notice=_summary(results, candidates), checked=checked)
+    return Decision(notice=_summary(facts.results, candidates), checked=checked)
+
+
+def settle(
+    session: state.Session, decision: Decision, snapshot_fingerprint: str, max_blocks: int
+) -> tuple[state.Session, dict]:
+    """Return the session after this decision and the hook's reply: a block while blocks remain,
+    the give-up notice once they run out. A settled decision records the change as passed and
+    resets the count."""
+    checked = decision.checked or session.checked
+    if decision.reason and session.blocks < max_blocks:
+        blocked = replace(session, checked=checked, blocks=session.blocks + 1)
+        return blocked, {"decision": "block", "reason": decision.reason}
+    notice = decision.notice
+    if decision.reason:
+        notice = f"devgate: gave up after {session.blocks} attempts; still open:\n{decision.reason}"
+    after = replace(session, checked=checked)
+    if decision.settled:
+        after = replace(after, passed=snapshot_fingerprint, blocks=0)
+    return after, ({"systemMessage": notice} if notice else {})

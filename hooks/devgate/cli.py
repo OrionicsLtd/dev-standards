@@ -2,12 +2,12 @@
 
 import json
 import sys
-import time
 from collections import Counter
 from datetime import date
+from functools import partial
 from pathlib import Path
 
-from . import config, gate, state
+from . import checks, config, gate, state, worktree
 from .diff import added_lines, find_root, line_keys, snapshot
 
 
@@ -23,7 +23,7 @@ def _session_start(root: Path, event: dict) -> dict:
     if state.load_session(root, event["session_id"]) is None:
         baseline = _change(root, settings)
         session = state.Session(
-            baseline=dict(baseline), modules=gate.package_counts(root, settings)
+            baseline=dict(baseline), modules=worktree.package_counts(root, settings)
         )
         state.save_session(root, event["session_id"], session)
     backlog = _current_backlog(root, settings.max_lines)
@@ -73,7 +73,7 @@ def _edit(root: Path, event: dict) -> dict:
     return {}
 
 
-def _review_start(root: Path, event: dict) -> dict:
+def _review_start(root: Path, event: dict, now: float) -> dict:
     """Record the change a background reviewer was launched on, so edits made while it runs stay
     unreviewed. A foreground reviewer holds the session until it reports, so it needs no record."""
     response = event.get("tool_response")
@@ -81,11 +81,11 @@ def _review_start(root: Path, event: dict) -> dict:
         return {}
     if gate.is_reviewer(event.get("tool_input", {}).get("subagent_type", "")):
         settings = config.load(root)
-        state.start_review(root, response["agentId"], _change(root, settings), time.time())
+        state.start_review(root, response["agentId"], _change(root, settings), now)
     return {}
 
 
-def _subagent_stop(root: Path, event: dict) -> dict:
+def _subagent_stop(root: Path, event: dict, now: float) -> dict:
     """Add the lines the reviewer was given to the reviewed set. A reviewer may end on a tool call
     rather than text, so its final message is not required. Without a launch record (a foreground
     run, or no PostToolUse hook) the change as it stands now is what it saw."""
@@ -93,12 +93,31 @@ def _subagent_stop(root: Path, event: dict) -> dict:
         settings = config.load(root)
         current = _change(root, settings)
         agent_id = event.get("agent_id", "")
-        seen = state.finish_review(root, agent_id, time.time(), settings.review_expiry)
+        seen = state.finish_review(root, agent_id, now, settings.review_expiry)
         state.stamp_reviewed(root, current if seen is None else seen, current)
     return {}
 
 
-def _stop(root: Path, event: dict) -> dict:
+def _gather(
+    root: Path, scope: gate.Scope, session: state.Session, settings: config.Config
+) -> gate.Facts:
+    """Read what the decision needs for this scope; checks re-run only when code changed since
+    they passed."""
+    if not scope.own:
+        return gate.Facts()
+    results: tuple[checks.Result, ...] = ()
+    if scope.fingerprint != session.checked:
+        changed = tuple(sorted(file.path for file in scope.mine if (root / file.path).is_file()))
+        results = tuple(checks.run_all(settings.checks, root, changed, settings.timeout))
+    return gate.Facts(
+        results=results,
+        lengths=worktree.lengths(root, scope.touched),
+        modules=worktree.module_counts(root, scope.created, settings),
+        reviewed=state.reviewed(root),
+    )
+
+
+def _stop(root: Path, event: dict, now: float) -> dict:
     """Block the stop while checks fail, review is missing or the report lacks its evidence."""
     settings = config.load(root)
     if not settings.enabled:
@@ -108,46 +127,40 @@ def _stop(root: Path, event: dict) -> dict:
     if session is None:
         # A session the gate never saw start: adopt its current change rather than judge it.
         baseline = dict(added_lines(snap.files, settings.review_suffixes))
-        modules = gate.package_counts(root, settings)
+        modules = worktree.package_counts(root, settings)
         adopted = state.Session(baseline, snap.fingerprint, modules=modules)
         state.save_session(root, event["session_id"], adopted)
         return {}
-    message = event.get("last_assistant_message", "")
-    reviewing = state.reviewing(root, time.time(), settings.review_expiry)
     written = state.written(root, event["session_id"])
-    today = date.today().isoformat()
-    decision = gate.evaluate(root, snap, session, written, settings, message, reviewing, today)
-    session.checked = decision.checked or session.checked
-    if decision.reason and session.blocks < settings.max_blocks:
-        session.blocks += 1
-        state.save_session(root, event["session_id"], session)
-        return {"decision": "block", "reason": decision.reason}
-    notice = decision.notice
-    if decision.reason:
-        notice = f"devgate: gave up after {session.blocks} attempts; still open:\n{decision.reason}"
-    if decision.settled:
-        session.passed, session.blocks = snap.fingerprint, 0
+    scope = gate.scope(snap, session, written, settings)
+    decision = gate.Decision()
+    if scope is not None:
+        facts = _gather(root, scope, session, settings)
+        message = event.get("last_assistant_message", "")
+        reviewing = state.reviewing(root, now, settings.review_expiry)
+        decision = gate.evaluate(scope, facts, session, settings, message, reviewing)
+        state.note_oversized(root, decision.oversized, date.fromtimestamp(now).isoformat())
+    session, reply = gate.settle(session, decision, snap.fingerprint, settings.max_blocks)
     state.save_session(root, event["session_id"], session)
-    return {"systemMessage": notice} if notice else {}
+    return reply
 
 
-HANDLERS = {
-    "stop": _stop,
-    "session-start": _session_start,
-    "edit": _edit,
-    "review-start": _review_start,
-    "subagent-stop": _subagent_stop,
-}
-
-
-def main(argv: list[str]) -> int:
-    """Dispatch one hook event; never fail the session because the gate itself broke."""
+def main(argv: list[str], now: float) -> int:
+    """Dispatch one hook event at `now`, in seconds since the epoch; never fail the session
+    because the gate itself broke."""
+    handlers = {
+        "stop": partial(_stop, now=now),
+        "session-start": _session_start,
+        "edit": _edit,
+        "review-start": partial(_review_start, now=now),
+        "subagent-stop": partial(_subagent_stop, now=now),
+    }
     try:
         event = json.load(sys.stdin)
         root = find_root(Path(event.get("cwd") or "."))
         if root is None:
             return 0
-        reply = HANDLERS[argv[1]](root, event)
+        reply = handlers[argv[1]](root, event)
     except Exception as error:  # noqa: BLE001 - a broken gate must not wedge the session
         print(f"devgate: {type(error).__name__}: {error}", file=sys.stderr)
         return 0

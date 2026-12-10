@@ -1,7 +1,7 @@
 ---
 status: built
 description: devgate's limit on code modules per package — which new modules count as the session's, and when a crowded package blocks the end of a turn.
-code: [hooks/devgate/gate.py, hooks/devgate/style.py]
+code: [hooks/devgate/gate.py, hooks/devgate/style.py, hooks/devgate/worktree.py]
 verified: 1302de5
 ---
 
@@ -23,7 +23,7 @@ limit in a turn devgate gave up on, keep growing unchecked.
   `size_exempt` such as tests), and how a package's modules are counted on disk
   (`git ls-files --cached --others --exclude-standard`).
 - Which turns are judged: only a turn in which the session wrote code or config
-  lines through Edit or Write (`own` in `gate.evaluate`) reaches the module limit.
+  lines through Edit or Write (`Scope.own`, from `gate.scope`) reaches the module limit.
   A turn that only edits Markdown or only runs shell commands is not judged.
 - No retroactive block: modules already present when the session started don't
   block it, however crowded their package.
@@ -33,10 +33,10 @@ limit in a turn devgate gave up on, keep growing unchecked.
 
 - `state.Session.modules: dict[str, int] | None = None`: each package's module
   count when the session started, `None` for a session file written without it.
-- `gate.package_counts(root: Path, config: Config) -> dict[str, int]`: every
+- `worktree.package_counts(root: Path, config: Config) -> dict[str, int]`: every
   package's module count, from one `git ls-files -z --cached --others
   --exclude-standard`, counting files that exist and pass `is_module`.
-- `style.crowded(created: tuple[FileDiff, ...], modules: dict[str, int], start: Mapping[str, int] | None, config: Config) -> list[Finding]`:
+- `style.crowded(created: tuple[FileDiff, ...], modules: Mapping[str, int], start: Mapping[str, int] | None, config: Config) -> list[Finding]`:
   one finding per package that `created` adds a module to, that now holds more
   than `max_modules`, and that holds more than it did at session start, at the
   package's first created module, line 1:
@@ -65,7 +65,7 @@ Growth counts against session start, so a later turn in the same session blocks
 again until the package is back to its start count or under the limit.
 
 **R3. Modules counted only for the module limit.** R1's wider set
-feeds only `_modules` and `crowded`. Banned wording, file size, suppressions,
+feeds only `worktree.module_counts` and `crowded`. Banned wording, file size, suppressions,
 secrets, review and checks judge only the lines the session wrote through its
 edit tools.
 
@@ -126,12 +126,14 @@ without it), a package's start count is its current count less the modules
 
 ## Wiring
 
-- `hooks/devgate/gate.py`: `created` and `package_counts`; `evaluate` passes
-  `created`, `_modules(root, created, config)` and `Session.modules` to
+- `hooks/devgate/gate.py`: `created`, kept in `Scope.created` by `scope`;
+  `evaluate` passes `Scope.created`, `Facts.modules` and `Session.modules` to
   `style.crowded`, and its findings to `_style`.
+- `hooks/devgate/worktree.py`: `package_counts`, and `module_counts`, which
+  counts the packages of `Scope.created` for `Facts.modules`.
 - `hooks/devgate/state.py`: `Session.modules`.
 - `hooks/devgate/cli.py`: `_session_start` and the adoption in `_stop` record
-  `package_counts`.
+  `package_counts`; `_gather` fills `Facts.modules`.
 - `hooks/devgate/style.py`: `crowded`.
 - `hooks/devgate/tests/test_rules.py`, `hooks/devgate/tests/test_gate.py`.
 - `docs/quality-gate.md`: the devgate row of the table and the paragraph on
