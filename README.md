@@ -114,31 +114,6 @@ rtk init -g --hook-only --auto-patch
 [docs/install.md](docs/install.md#recommended-rtk) explains the flags and how to
 get back output rtk filtered out.
 
-## What it looks like
-
-This is the gate's actual reply to a session that left a planning note in a code
-comment:
-
-```text
-Fix these before finishing:
-
-Style rules (see CLAUDE.md):
-src/export.py:6: comment wording `Phase 2: switch to streaming once the new writer lands`
-```
-
-Claude fixes the comment and tries again. After three blocks in a row the gate
-lets the turn end and lists what's still open.
-
-Some prompts to try:
-
-| Prompt | What Claude does |
-| --- | --- |
-| `Add caching to the API.` | Asks which endpoints to cache and how entries expire before writing code. |
-| `Write a spec for adding a --dry-run flag to the export command.` | Writes numbered requirements, each with an acceptance test, and has `spec-reviewer` check them before any test is written. |
-| `This test is failing, here's the traceback.` | Reproduces the failure with a test first, then fixes the cause. |
-| `Upgrade requests to get rid of the warning in CI.` | Makes the smallest change that clears it and leaves the rest of the lock file alone. |
-| `Is anything here affected by this week's Node.js security release?` | Checks what the repo and the machine actually run against live advisory data. |
-
 ## What's inside
 
 | Skill | What it makes Claude do |
