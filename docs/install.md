@@ -66,7 +66,7 @@ dropped (`--full` for the whole output), and `rtk proxy <command>` runs a comman
 without filtering. Telemetry is off by default and sends nothing until you run
 `rtk telemetry enable`.
 
-## Requirements and tests
+## Requirements
 
 The quality gate, the context hooks and askfirst need `python3` 3.12 or newer on your
 `PATH` and nothing else: they use only the standard library.
@@ -74,11 +74,4 @@ The quality gate, the context hooks and askfirst need `python3` 3.12 or newer on
 `security-advisories` also needs [`osv-scanner`](https://github.com/google/osv-scanner)
 (`brew install osv-scanner`) and `python3` 3.12 or newer.
 
-To work on this repository, install its development tools once with `uv sync`. They
-live in the `dev` dependency group, so installing the plugin never pulls them in. From
-the root, `uv run pytest -n auto` runs every suite offline: the hooks, the
-`security-advisories` scripts, a routing eval over the skill descriptions and a lint of
-the skill, agent, hook and plugin files. `uv run ruff check`, `uv run ruff format
---check` and `uv run pyright` are the other checks, and devgate runs all of them on
-every change. The root `CLAUDE.md` applies to sessions working here as well;
-[`evals/README.md`](../evals/README.md) explains how to add an eval case.
+To work on this repository itself, see [`CONTRIBUTING.md`](../CONTRIBUTING.md).

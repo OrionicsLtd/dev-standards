@@ -219,9 +219,9 @@ Lint:
 
 ## Wiring
 
-- `pyproject.toml` (new, root) — the runner devgate detects.
-- `evals/*.json`, `evals/README.md` (this file), `tests/` (new).
-- The Requirements section of `docs/install.md` names the suite's command.
+- `pyproject.toml` at the root — the runner devgate detects.
+- `evals/*.json`, `evals/README.md` (this file), `tests/`.
+- `CONTRIBUTING.md` names the suite's command.
 
 ## Open questions
 

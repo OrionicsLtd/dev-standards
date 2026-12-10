@@ -205,6 +205,11 @@ clear it without a password. Either flag protects the file, not its path:
 moving `~/.claude` aside and creating a new one puts an unlocked file in its
 place. Nor does it stop anyone disabling the plugin.
 
+## Contributing
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the development setup, the checks and what a
+change carries.
+
 ## License
 
 [MIT](LICENSE) © Orionics Ltd
