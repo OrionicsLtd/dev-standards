@@ -7,12 +7,28 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import Check
-
 MAX_OUTPUT_LINES = 25
 # How `uv run` reports a tool absent from the environment: it exits non-zero rather than
 # raising FileNotFoundError, and the message names no changed file, so filtering would pass it.
 SPAWN_FAILED = re.compile(r"^error: Failed to spawn: `([^`]+)`", re.MULTILINE)
+# What `sh` returns, and so npm, pnpm and yarn scripts, when a command isn't installed.
+COMMAND_NOT_FOUND = 127
+# bash says `sh: eslint: command not found`, dash `sh: 1: eslint: not found`.
+NOT_FOUND = re.compile(r"(\S+): (?:command )?not found")
+PYTHON = (".py", ".pyi")
+
+
+@dataclass(frozen=True)
+class Check:
+    """One command to run. `{py}` expands to the changed Python files and `{files}` to the changed
+    files ending in one of `suffixes` (every changed file when it is empty); a check whose
+    `suffixes` or placeholders match no changed file is skipped. `filtered` keeps only failure
+    lines that name a changed file, so problems already present elsewhere don't block."""
+
+    name: str
+    cmd: str
+    filtered: bool = False
+    suffixes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -46,14 +62,23 @@ def _tail(output: str) -> str:
     )
 
 
+def _argv(check: Check, changed: tuple[str, ...]) -> list[str] | None:
+    """The command with its placeholders filled in, or None when it has no changed file to see."""
+    matching = tuple(path for path in changed if path.endswith(check.suffixes or ("",)))
+    lists = {"{py}": tuple(path for path in changed if path.endswith(PYTHON)), "{files}": matching}
+    words = shlex.split(check.cmd)
+    if (check.suffixes and not matching) or any(
+        word in lists and not lists[word] for word in words
+    ):
+        return None
+    return [arg for word in words for arg in lists.get(word, (word,))]
+
+
 def run(check: Check, root: Path, changed: tuple[str, ...], timeout: int) -> Result:
     """Run one check against the changed files."""
-    python = tuple(path for path in changed if path.endswith((".py", ".pyi")))
-    if "{py}" in check.cmd and not python:
+    argv = _argv(check, changed)
+    if argv is None:
         return Result(check.name, True, 0.0, skipped=True)
-    argv = [
-        arg for part in shlex.split(check.cmd) for arg in (python if part == "{py}" else (part,))
-    ]
     started = time.monotonic()
     try:
         done = subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=timeout)
@@ -65,6 +90,9 @@ def run(check: Check, root: Path, changed: tuple[str, ...], timeout: int) -> Res
     if done.returncode == 0:
         return Result(check.name, True, seconds)
     output = done.stdout + done.stderr
+    if done.returncode == COMMAND_NOT_FOUND:
+        absent = NOT_FOUND.search(output)
+        return _missing(check, absent.group(1) if absent else argv[0], seconds)
     unspawned = [tool for tool in SPAWN_FAILED.findall(output) if tool in argv]
     if unspawned:
         return _missing(check, unspawned[0], seconds)

@@ -3,6 +3,7 @@
 import difflib
 import io
 import json
+import os
 import subprocess
 import sys
 from collections import Counter
@@ -580,3 +581,81 @@ def test_an_already_crowded_package_goes_to_the_reviewer_not_into_the_block(
     _report(monkeypatch, repo)
     done = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
     assert "decision" not in done and "pkg/ (6 modules, +1)" in done["systemMessage"]
+
+
+def _tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **scripts: str) -> None:
+    """Put fake tools, each a shell script body, first on PATH."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool, body in scripts.items():
+        fake = bin_dir / tool
+        fake.write_text(f"#!/bin/sh\n{body}\n")
+        fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+
+
+def test_python_checks_skip_after_a_ts_edit(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _tools(tmp_path_factory.mktemp("t"), monkeypatch, pytest="echo boom; exit 1")
+    _configure(repo, "review_threshold = 999\n")
+    (repo / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "a.ts", "export const x = 1;\n")
+    assert _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT) == {}
+
+
+def test_go_failure_blocks_the_stop(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vet = 'if [ "$1" = vet ]; then echo "./a.go:1:1: bad"; exit 1; fi'
+    _tools(tmp_path_factory.mktemp("t"), monkeypatch, go=vet, gofmt="exit 0")
+    _configure(repo, "review_threshold = 999\n")
+    (repo / "go.mod").write_text("module x\n")
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "a.go", "package x\n")
+    reason = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)["reason"]
+    assert "`go-vet` failed:\n./a.go:1:1: bad" in reason
+
+
+def test_settings_files_check_runs_after_its_edit(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    check = """review_threshold = 999
+[[checks]]
+name = "lint"
+cmd = "sh -c 'echo $@; exit 1' sh {files}"
+suffixes = [".ts"]
+"""
+    _configure(repo, check)
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "a.ts", "export const x = 1;\n")
+    _write(monkeypatch, repo, "b.py", "y = 2\n")
+    reason = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)["reason"]
+    assert reason == "Fix these before finishing:\n\n`lint` failed:\na.ts"
+
+
+def test_missing_script_tool_is_named_not_blocked(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing = "echo 'sh: eslint: command not found' >&2; exit 127"
+    _tools(tmp_path_factory.mktemp("t"), monkeypatch, **{"fake-npm": missing})
+    check = 'review_threshold = 999\n[[checks]]\nname = "lint"\ncmd = "fake-npm run lint"\n'
+    _configure(repo, check)
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "a.ts", "export const x = 1;\n")
+    first = _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT)
+    assert first["decision"] == "block" and "not installed: `lint`" in first["reason"]
+    named = "Ran pytest.\nNot verified: lint, eslint is not installed"
+    reply = _fire(monkeypatch, "stop", repo, last_assistant_message=named)
+    assert "decision" not in reply and "lint – not installed" in reply["systemMessage"]
+
+
+def test_bad_suffixes_fail_open(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _configure(repo, '[[checks]]\nname = "l"\ncmd = "false"\nsuffixes = ".ts"\n')
+    _fire(monkeypatch, "session-start", repo)
+    _write(monkeypatch, repo, "a.ts", "export const x = 1;\n")
+    assert _fire(monkeypatch, "stop", repo, last_assistant_message=PASSING_REPORT) == {}
+    assert "ValueError" in capsys.readouterr().err

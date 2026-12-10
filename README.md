@@ -44,8 +44,8 @@ script can check:
 - **Careful dependencies.** A dependency changes only when it must, and a new
   package is checked for typosquats first.
 - **Checks before "done".** When Claude ends a turn, a hook runs the repo's checks
-  (ruff, pyright, mypy and pytest are found automatically; other languages list
-  their commands in `~/.claude/dev-standards.toml`). It blocks a change that pushes a file
+  (found automatically for Python, JS/TS, Go, Rust, Solidity and shell; anything
+  else lists its commands in `~/.claude/dev-standards.toml`). It blocks a change that pushes a file
   past 400 lines or a package past 15 modules, unexplained `noqa`s, secrets,
   planning notes in comments, and a report without a `Not verified:` line. 200 or
   more new lines of code or config go to a reviewer agent that sees the diff
@@ -176,7 +176,7 @@ how devgate decides, and how to configure it.
 
 Once installed, the hooks run in every repo. devgate judges only lines the session
 itself wrote, but after a turn that changed code it runs the repo's checks, and
-pytest runs the whole suite. To turn it off for one repo, add a table for that
+a test check runs the whole suite. To turn it off for one repo, add a table for that
 repo to your own `~/.claude/dev-standards.toml`:
 
 ```toml

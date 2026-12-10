@@ -55,11 +55,24 @@ lines written by another session sharing the same checkout, so a session that on
 runs commands is never gated. Edits made through the shell, such as `sed -i` or a
 code generator, aren't seen at all.
 
-Checks are detected from the repository's own configuration (ruff, pyright, mypy
-and pytest, run through `uv` or `poetry` when the project has a lock file), so a
-repository without any of them simply runs none. Linters and type checkers only
-report on the files the session wrote to, but pytest runs the whole suite, which
-means a test that was already failing blocks every turn that touches Python. Only
+Checks are detected from the files at the repository's root, so a repository
+without any of them simply runs none:
+
+| Found | Checks |
+| --- | --- |
+| ruff, pyright, mypy or pytest config | those tools, through `uv` or `poetry` when the project has a lock file |
+| `package.json` | its `format:check`/`fmt:check`, `lint`, `typecheck`/type-check and `test` scripts, through the package manager its lock file names |
+| `go.mod` | `gofmt -d`, `go vet`, `go test`, and golangci-lint when it has a config and is installed |
+| `Cargo.toml` | `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` |
+| `foundry.toml` | `forge fmt --check`, `forge test` |
+| `shellcheck` installed | `shellcheck` on the changed `.sh` files |
+
+Each check runs only when the session changed a file of its own language, so a
+TypeScript edit doesn't re-run pytest. Linters and type checkers only report on
+the files the session wrote to, but test suites run whole, which means a test
+that was already failing blocks every turn that touches that language. A tool
+that isn't installed, or a script whose command isn't (exit status 127, as
+before `npm install`), doesn't block: the report names it under `Not verified:`. Only
 code and config lines count toward review or call for a `Not verified:` line;
 Markdown and other prose don't. When the session has written 200 or more lines of
 code or config that nobody has reviewed yet, `diff-reviewer` has to look at them
@@ -120,9 +133,11 @@ max_modules = 15         # code modules a package may hold before a new one bloc
 size_exempt = ['legacy/*']   # globs the size and module limits skip; replaces the default (test files, Markdown)
 extra_banned = ['\bTicket-\d+\b']   # more comment patterns to reject
 
-[["~/Documents/Repos/my-app".devgate.checks]]   # replaces detection; {py} expands to the changed Python files
+[["~/Documents/Repos/my-app".devgate.checks]]   # replaces detection
 name = "lint"
-cmd = "npm run lint"
+cmd = "npx eslint {files}"   # {files}: the changed files ending in `suffixes`; {py}: the changed Python files
+suffixes = ['.ts', '.tsx']   # runs only when one of these changed; absent means any change it would see
+filtered = true              # keep only failure lines that name a changed file
 
 ["~/Documents/Repos/analytics".askfirst]
 allowed_secrets = [".env"]   # askfirst lets these files through; see the README

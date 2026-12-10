@@ -1,18 +1,35 @@
 """Per-repository gate settings: detected from the repo's tooling, overridable by the user."""
 
-import shutil
 import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from .checks import Check
+from .detect import detect
 from .diff import main_root
 
 # User-level, so a cloned repo can't turn its own gate off. askfirst reads the same file.
 SETTINGS = Path(".claude/dev-standards.toml")
 SECTION = "devgate"
 
-CODE_SUFFIXES = (".py", ".pyi", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".sol", ".sh", ".java")
+CODE_SUFFIXES = (
+    ".py",
+    ".pyi",
+    ".ts",
+    ".tsx",
+    ".mts",
+    ".cts",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".go",
+    ".rs",
+    ".sol",
+    ".sh",
+    ".java",
+)
 # Prose is left out: docs and specs can be long, and the reviewer reaches the ones a code change
 # makes stale through the code, not by reading every prose diff.
 REVIEW_SUFFIXES = (*CODE_SUFFIXES, ".toml", ".yaml", ".yml")
@@ -51,16 +68,6 @@ BANNED = (
 
 
 @dataclass(frozen=True)
-class Check:
-    """One command to run. `{py}` expands to the changed Python files; `filtered` keeps only
-    failure lines that name a changed file, so problems already present elsewhere don't block."""
-
-    name: str
-    cmd: str
-    filtered: bool = False
-
-
-@dataclass(frozen=True)
 class Config:
     """Everything the gate needs to know about one repository."""
 
@@ -78,43 +85,6 @@ class Config:
     timeout: int = 300
     code_suffixes: tuple[str, ...] = CODE_SUFFIXES
     review_suffixes: tuple[str, ...] = REVIEW_SUFFIXES
-
-
-def _runner(root: Path) -> str:
-    """Return the command prefix that runs tools inside the project's environment."""
-    if (root / "uv.lock").exists():
-        return "uv run --quiet "
-    if (root / "poetry.lock").exists():
-        return "poetry run "
-    if (root / ".venv/bin").is_dir():
-        return str(root / ".venv/bin") + "/"
-    return ""
-
-
-def _has(root: Path, tool: dict[str, Any], key: str, *files: str) -> bool:
-    return key in tool or any((root / name).exists() for name in files)
-
-
-def detect(root: Path) -> tuple[Check, ...]:
-    """Derive Python checks from the tools the repository already configures."""
-    pyproject = root / "pyproject.toml"
-    tool = tomllib.loads(pyproject.read_text()).get("tool", {}) if pyproject.exists() else {}
-    run = _runner(root)
-    checks: list[Check] = []
-    if _has(root, tool, "ruff", "ruff.toml", ".ruff.toml"):
-        checks += [
-            Check("ruff", f"{run}ruff check --quiet {{py}}"),
-            Check("ruff-format", f"{run}ruff format --check --quiet {{py}}"),
-        ]
-    if _has(root, tool, "pyright", "pyrightconfig.json"):
-        checks.append(Check("pyright", f"{run}pyright", filtered=True))
-    if _has(root, tool, "mypy", "mypy.ini", ".mypy.ini"):
-        checks.append(Check("mypy", f"{run}mypy {{py}}", filtered=True))
-    python_project = pyproject.exists() or (root / "setup.py").exists()
-    has_pytest = _has(root, tool, "pytest", "pytest.ini", "conftest.py", "tests")
-    if python_project and has_pytest and (run or shutil.which("pytest")):
-        checks.append(Check("pytest", f"{run}pytest -q -x --no-header -p no:cacheprovider"))
-    return tuple(checks)
 
 
 def _overrides(root: Path, home: Path) -> dict[str, Any]:
@@ -137,6 +107,13 @@ def _overrides(root: Path, home: Path) -> dict[str, Any]:
     return {key: value for target in targets for key, value in tables.get(target, {}).items()}
 
 
+def _check(entry: dict[str, Any]) -> Check:
+    suffixes = entry.get("suffixes", [])
+    if not isinstance(suffixes, list) or not all(isinstance(s, str) for s in suffixes):
+        raise ValueError(f"check {entry.get('name')!r}: suffixes must be a list of strings")
+    return Check(**{**entry, "suffixes": tuple(suffixes)})
+
+
 def load(root: Path) -> Config:
     """Return the repository's config: detected checks, then the user's settings for it on top."""
     config = Config(checks=detect(root))
@@ -144,7 +121,7 @@ def load(root: Path) -> Config:
     if not raw:
         return config
     if "checks" in raw:
-        raw["checks"] = tuple(Check(**entry) for entry in raw["checks"])
+        raw["checks"] = tuple(_check(entry) for entry in raw["checks"])
     if "extra_banned" in raw:
         raw["banned"] = (*config.banned, *raw.pop("extra_banned"))
     tuples = {key: tuple(value) for key, value in raw.items() if isinstance(value, list)}

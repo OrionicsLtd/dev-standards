@@ -115,3 +115,25 @@ def test_mistakes_outside_this_repo_are_left_alone(home: Path, tmp_path: Path, t
     repo = _repo(tmp_path / "r")
     _settings(home, text.format(other=tmp_path / "other") + f'["{repo}".devgate]\nmax_lines = 50\n')
     assert config.load(repo).max_lines == 50
+
+
+def test_mjs_counts_as_code() -> None:
+    assert {".mjs", ".cjs", ".mts", ".cts"} <= set(config.CODE_SUFFIXES)
+
+
+def test_settings_checks_take_suffixes(home: Path, tmp_path: Path) -> None:
+    repo = _repo(tmp_path / "r")
+    (repo / "pyproject.toml").write_text("[tool.ruff]\n")
+    _settings(
+        home,
+        f'[["{repo}".devgate.checks]]\nname = "l"\ncmd = "x {{files}}"\nsuffixes = [".ts"]\n',
+    )
+    assert config.load(repo).checks == (config.Check("l", "x {files}", False, (".ts",)),)
+
+
+@pytest.mark.parametrize("suffixes", ['".ts"', "[1]"])
+def test_bad_suffixes_raise(home: Path, tmp_path: Path, suffixes: str) -> None:
+    repo = _repo(tmp_path / "r")
+    _settings(home, f'[["{repo}".devgate.checks]]\nname = "l"\ncmd = "x"\nsuffixes = {suffixes}\n')
+    with pytest.raises(ValueError):
+        config.load(repo)
