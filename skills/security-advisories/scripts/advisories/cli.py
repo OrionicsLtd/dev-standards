@@ -34,8 +34,8 @@ def _optional(fetch: Any, *args: Any) -> tuple[Any, str]:
         return None, f"> Feed unavailable, results incomplete: {error}\n"
 
 
-def scan(root: Path) -> Output:
-    """Report vulnerable dependencies and outdated runtimes for one repository."""
+def scan(root: Path, today: datetime.date) -> Output:
+    """Report vulnerable dependencies and outdated runtimes for one repository, as of `today`."""
     if not shutil.which("osv-scanner"):
         raise SystemExit("osv-scanner is not installed: `brew install osv-scanner`")
     found = osv.parse(osv.scan(root), root)
@@ -52,7 +52,7 @@ def scan(root: Path) -> Output:
         cycles, note = _optional(feeds.cycles, runtimes.EOL_PRODUCT[runtime.name])
         notes.append(note)
         if cycles is not None:
-            assessments.append(runtimes.assess(runtime, cycles, node or []))
+            assessments.append(runtimes.assess(runtime, cycles, node or [], today))
     unavailable = "".join(dict.fromkeys(n for n in notes if n))
     runtime_section = report.runtimes(assessments)
 
@@ -63,9 +63,9 @@ def scan(root: Path) -> Output:
     return Output(render(summary=True), render(summary=False))
 
 
-def hot(days: int) -> Output:
-    """Report what CISA added to its exploited catalog in the last `days` days."""
-    since = (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+def hot(days: int, today: datetime.date) -> Output:
+    """Report what CISA added to its exploited catalog in the `days` days up to `today`."""
+    since = (today - datetime.timedelta(days=days)).isoformat()
     recent = [e for e in feeds.kev().values() if e["dateAdded"] >= since]
     return Output(report.exploited_summary(recent, days), report.exploited(recent, days))
 
@@ -79,8 +79,8 @@ def _report_file(command: str, output: Path | None) -> Path:
         return Path(handle.name)
 
 
-def main(argv: list[str]) -> int:
-    """Parse arguments and print the requested report."""
+def main(argv: list[str], today: datetime.date) -> int:
+    """Parse arguments and print the requested report, dated `today`."""
     parser = argparse.ArgumentParser(prog="advisories", description=__doc__)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
@@ -97,7 +97,9 @@ def main(argv: list[str]) -> int:
     hot_cmd.add_argument("--days", type=int, default=DEFAULT_DAYS)
     args = parser.parse_args(argv)
     try:
-        output = scan(args.path.resolve()) if args.command == "scan" else hot(args.days)
+        output = (
+            scan(args.path.resolve(), today) if args.command == "scan" else hot(args.days, today)
+        )
         path = _report_file(args.command, args.output)
         path.write_text(output.details)
     except (feeds.FeedError, RuntimeError, OSError) as error:

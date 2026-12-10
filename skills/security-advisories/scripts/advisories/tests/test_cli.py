@@ -1,7 +1,8 @@
-"""The command line through `main`: a short summary on stdout, the full report in a file.
+"""The command line through `main` and its launcher: a short summary on stdout, the full report
+in a file.
 
-The network and the tools the suite can't assume (osv-scanner, runtimes) are faked; the feed
-cache points at a temp dir so a real cache on this machine is never read.
+The network, the clock and the tools the suite can't assume (osv-scanner, runtimes) are faked;
+the feed cache points at a temp dir so a real cache on this machine is never read.
 """
 
 import copy
@@ -9,9 +10,12 @@ import datetime
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -20,8 +24,12 @@ import pytest
 from advisories import feeds
 from advisories.cli import main
 
-FIXTURE = Path(__file__).parent / "fixtures" / "osv.json"
-TODAY = datetime.date.today()
+FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURE = FIXTURES / "osv.json"
+LAUNCHER = Path(__file__).parents[2] / "run_advisories.py"
+TODAY = datetime.date(2026, 11, 20)
+FIXTURE_CVES = "CVE-2026-63349,CVE-2026-63374,CVE-2026-64847"
+UNREACHABLE_PROXY = "http://127.0.0.1:9"
 
 
 def _kev_entry(days_ago: int, cve: str, vendor: str) -> dict[str, str]:
@@ -61,19 +69,6 @@ def offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return responses
 
 
-def _fake_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, report: Path = FIXTURE) -> None:
-    """An osv-scanner that prints a recorded report, and runtimes that report no version."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    scripts = {"osv-scanner": f"cat '{report}'\nexit 1\n", "node": "exit 1\n"}
-    scripts |= {"python3": "exit 1\n", "go": "exit 1\n"}
-    for name, body in scripts.items():
-        tool = bin_dir / name
-        tool.write_text("#!/bin/sh\n" + body)
-        tool.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
-
-
 def _report_path(stdout: str) -> Path:
     (line,) = [line for line in stdout.splitlines() if line.startswith("Full report: ")]
     return Path(line.removeprefix("Full report: "))
@@ -84,7 +79,7 @@ def test_hot_prints_a_summary_and_writes_the_table(
 ) -> None:
     offline[feeds.KEV_URL] = KEV
     output = tmp_path / "hot.md"
-    assert main(["hot", "--days", "30", "--output", str(output)]) == 0
+    assert main(["hot", "--days", "30", "--output", str(output)], TODAY) == 0
     stdout = capsys.readouterr().out
     assert "2 added. By vendor: Acme (Server); Globex (Server)" in stdout
     assert "CVE-2026-11" not in stdout
@@ -98,18 +93,23 @@ def test_report_goes_to_a_new_temp_file_by_default(
     offline: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     offline[feeds.KEV_URL] = KEV
-    assert main(["hot"]) == 0
+    assert main(["hot"], TODAY) == 0
     path = _report_path(capsys.readouterr().out)
     assert path.parent == tmp_path and path.name.startswith("advisories-hot-")
     assert "CVE-2026-12" in path.read_text()
 
 
+def _osv_scanner(report: Path) -> str:
+    """A recorded osv-scanner run: the report on stdout, exit 1 for vulnerabilities found."""
+    return f"cat '{report}'\nexit 1"
+
+
 def test_scan_prints_counts_and_writes_every_row(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, fake_tool: Callable[[str, str], None], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _fake_tools(tmp_path, monkeypatch)
+    fake_tool("osv-scanner", _osv_scanner(FIXTURE))
     output = tmp_path / "scan.md"
-    assert main(["scan", str(tmp_path), "--output", str(output)]) == 0
+    assert main(["scan", str(tmp_path), "--output", str(output)], TODAY) == 0
     stdout = capsys.readouterr().out
     assert "2 vulnerable packages: 0 malicious, 0 exploited in the wild." in stdout
     assert "Feed unavailable" in stdout
@@ -119,7 +119,7 @@ def test_scan_prints_counts_and_writes_every_row(
 
 
 def test_scan_summary_lists_five_packages_and_the_file_lists_all(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, fake_tool: Callable[[str, str], None], capsys: pytest.CaptureFixture[str]
 ) -> None:
     recorded = json.loads(FIXTURE.read_text())
     result = recorded["results"][0]
@@ -130,9 +130,9 @@ def test_scan_summary_lists_five_packages_and_the_file_lists_all(
         packages.append(package)
     report = tmp_path / "osv.json"
     report.write_text(json.dumps({"results": [{**result, "packages": packages}]}))
-    _fake_tools(tmp_path, monkeypatch, report)
+    fake_tool("osv-scanner", _osv_scanner(report))
     output = tmp_path / "scan.md"
-    assert main(["scan", str(tmp_path), "--output", str(output)]) == 0
+    assert main(["scan", str(tmp_path), "--output", str(output)], TODAY) == 0
     stdout = capsys.readouterr().out
     assert stdout.count("| PyPI `pkg") == 5
     assert "2 more in the full report." in stdout
@@ -143,5 +143,66 @@ def test_unwritable_output_is_an_error(
     offline: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     offline[feeds.KEV_URL] = KEV
-    assert main(["hot", "--output", str(tmp_path / "missing" / "hot.md")]) == 1
+    assert main(["hot", "--output", str(tmp_path / "missing" / "hot.md")], TODAY) == 1
     assert "error:" in capsys.readouterr().err
+
+
+def test_scan_marks_exploited_and_likely_exploited_advisories(
+    offline: dict[str, Any],
+    tmp_path: Path,
+    fake_tool: Callable[[str, str], None],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake_tool("osv-scanner", _osv_scanner(FIXTURE))
+    offline[feeds.KEV_URL] = {"vulnerabilities": [_kev_entry(5, "CVE-2026-63374", "AnyIO")]}
+    epss = json.loads((FIXTURES / "epss.json").read_text())
+    # The recorded scores are all below the 1% the report shows; raise one above it.
+    (tls,) = [row for row in epss["data"] if row["cve"] == "CVE-2026-63374"]
+    tls["epss"] = "0.412000000"
+    offline[feeds.EPSS_URL + FIXTURE_CVES] = epss
+    output = tmp_path / "scan.md"
+    assert main(["scan", str(tmp_path), "--output", str(output)], TODAY) == 0
+    stdout = capsys.readouterr().out
+    assert "2 vulnerable packages: 0 malicious, 1 exploited in the wild." in stdout
+    assert "CVE-2026-63374 9.3 (exploited, EPSS 41%): AnyIO: TLSStream" in stdout
+    assert "CVE-2026-64847 6.8: AnyIO process-pool" in output.read_text()
+
+
+def test_failing_scanner_is_an_error(
+    tmp_path: Path, fake_tool: Callable[[str, str], None], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_tool("osv-scanner", "echo 'database unreachable' >&2\nexit 2")
+    assert main(["scan", str(tmp_path)], TODAY) == 1
+    assert capsys.readouterr().err == "error: osv-scanner failed (2): database unreachable\n"
+
+
+def _launch(*args: str, **env: str) -> subprocess.CompletedProcess[str]:
+    """Run the launcher as the skill does, with every feed request refused by a dead proxy."""
+    offline_env = {"https_proxy": UNREACHABLE_PROXY, "no_proxy": ""}
+    command = [sys.executable, "-I", str(LAUNCHER), *args]
+    return subprocess.run(
+        command, capture_output=True, text=True, env={**os.environ, **offline_env, **env}
+    )
+
+
+def test_launcher_scans_and_writes_the_report(
+    tmp_path: Path, fake_tool: Callable[[str, str], None]
+) -> None:
+    fake_tool("osv-scanner", _osv_scanner(FIXTURE))
+    repo, output = tmp_path / "repo", tmp_path / "scan.md"
+    repo.mkdir()
+    done = _launch("scan", str(repo), "--output", str(output), HOME=str(tmp_path))
+    assert done.returncode == 0, done.stderr
+    assert "Feed unavailable, results incomplete" in done.stdout
+    assert "2 vulnerable packages: 0 malicious, 0 exploited in the wild." in done.stdout
+    assert "## Runtimes\n\nNo runtimes found.\n" in done.stdout
+    assert done.stdout.endswith(f"Full report: {output}\n")
+    assert "`anyio`" in output.read_text()
+
+
+def test_launcher_without_scanner_exits_with_install_hint(tmp_path: Path) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    done = _launch("scan", str(tmp_path), PATH=str(empty), HOME=str(tmp_path))
+    assert done.returncode == 1
+    assert done.stderr == "osv-scanner is not installed: `brew install osv-scanner`\n"

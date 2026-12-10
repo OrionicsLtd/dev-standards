@@ -83,7 +83,10 @@ def _cycle(runtime: Runtime, cycles: list[dict[str, Any]]) -> dict[str, Any] | N
 
 
 def assess(
-    runtime: Runtime, cycles: list[dict[str, Any]], node: list[dict[str, Any]]
+    runtime: Runtime,
+    cycles: list[dict[str, Any]],
+    node: list[dict[str, Any]],
+    today: datetime.date,
 ) -> Assessment:
     """Compare a runtime with its release line: end of life, missing security releases, then age."""
     cycle = _cycle(runtime, cycles)
@@ -91,7 +94,7 @@ def assess(
         return Assessment(runtime, "?", "release line not found", False)
     latest = str(cycle.get("latest", "?"))
     eol = cycle.get("eol")
-    if isinstance(eol, str) and eol <= datetime.date.today().isoformat():
+    if isinstance(eol, str) and eol <= today.isoformat():
         return Assessment(runtime, latest, f"end of life since {eol}", True)
     if len(runtime.version.split(".")) <= CYCLE_DEPTH[runtime.name]:
         return Assessment(runtime, latest, "pins the release line only", False)
